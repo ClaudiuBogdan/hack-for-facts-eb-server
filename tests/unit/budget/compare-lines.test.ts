@@ -8,6 +8,7 @@ import { invalidInput, kernelToolInputSchema } from '@/modules/shared/index.js';
 
 import { everyCodeIsPublic } from '../../fixtures/budget-codes.js';
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+import examples from '../../fixtures/mcp-eval/expense-changes.json' with { type: 'json' };
 
 import type { BudgetDiscoveryRepo, BudgetRepo } from '@/modules/budget/core/ports.js';
 import type { ComparisonGroup } from '@/modules/budget/core/types.js';
@@ -92,6 +93,169 @@ describe('classification differences', () => {
     const empty = compareBudgetLines([], later, 'economic', 'absolute', 2);
     expect(empty.meta).not.toHaveProperty('fromOnly');
     expect(empty.meta).not.toHaveProperty('toOnly');
+  });
+
+  it('distinguishes all matched increases and decreases from one visible item', () => {
+    const first = [row('10', '100'), row('20', '100'), row('30', '100')];
+    const last = [row('10', '160'), row('20', '130'), row('30', '20')];
+    const expected = {
+      positiveChangesRon: '90',
+      negativeChangesRon: '-80',
+      unpairedFromRon: null,
+      unpairedToRon: null,
+    };
+    const result = compareBudgetLines(first, last, 'economic', 'increase', 1);
+    expect(result.items.map((x) => x.changeRon)).toEqual(['60']);
+    expect(result.meta).toMatchObject({ matchedChangeRon: '10', reconciliation: expected });
+    expect(compareBudgetLines(first, last, 'economic', 'decrease', 1).meta.reconciliation).toEqual(
+      expected
+    );
+    expect(
+      compareBudgetLines(first, last.slice(0, 2), 'economic', 'absolute', 1).meta
+    ).toMatchObject({
+      matchedChangeRon: '90',
+      reconciliation: {
+        positiveChangesRon: '90',
+        negativeChangesRon: '0',
+        unpairedFromRon: '100',
+        unpairedToRon: null,
+      },
+    });
+  });
+  it('returns zero for observed unmatched stock and distinguishes missing and conflicting labels', () => {
+    const before = [row('10', '50'), row('20', '-5'), row('11', '5')];
+    const after = [
+      row('10', '0'),
+      row('20', '34', { economicName: 'Other' }),
+      row('12', '70', { economicCode: null }),
+    ];
+    expect(compareBudgetLines(before, after, 'economic', 'absolute', 1).meta).toMatchObject({
+      matchedChangeRon: '-50',
+      reconciliation: {
+        positiveChangesRon: '0',
+        negativeChangesRon: '-50',
+        unpairedFromRon: '0',
+        unpairedToRon: '104',
+      },
+    });
+  });
+  it('withholds the breakdown for repeated keys, missing endpoints and incompatible cutoffs', () => {
+    const a = row('10', '2'),
+      b = row('10', '1');
+    for (const [first, last] of [
+      [
+        [a, b],
+        [a, b],
+      ],
+      [[a], [a, b]],
+      [[a], [row('30', '1')]],
+      [[a], [{ ...b, lastEndMonth: 0 }]],
+      [
+        [a, row('23', '2')],
+        [b, row('23', '3', { firstEndMonth: 13 })],
+      ],
+      [[a], [{ ...b, firstEndMonth: 9, lastEndMonth: 9 }]],
+    ] as const) {
+      const result = compareBudgetLines(first, last, 'economic', 'absolute', 1);
+      expect(result.meta.reconciliation).toBeNull();
+      expect(result.meta.matchedChangeRon).toBeNull();
+    }
+  });
+
+  it.each(examples)(
+    'reconciles all paired groups in the $id exercise',
+    async ({ entityCui, expected }) => {
+      const groups = (later: boolean) => {
+        const end = entityCui === '8300151' && !later ? 9 : 12;
+        const at = (code: string, amount: number, name = code) =>
+          row(code, String(amount), { economicName: name, firstEndMonth: end, lastEndMonth: end });
+        return [
+          at('10.01', later ? 1650 : 1000),
+          at('20.01', later ? 1200 : 800),
+          at('30.01', later ? 400 : 1300),
+          at('40.01', later ? 170 : 270),
+          ...Array.from({ length: 26 }, (_, i) =>
+            at('70.' + String(i + 1), later ? (i % 2 === 0 ? 60 : 140) : 100)
+          ),
+          at('81.01', later ? 620 : 500, later ? 'B' : 'A'),
+          later ? at('82.01', 310) : at('80.01', 200),
+        ];
+      };
+      const tool = make({
+        readClassificationPair: async () => ok({ from: groups(false), to: groups(true) }),
+      });
+      const result = await tool.handler({
+        ...args,
+        from: { entityCui, year: 2022 },
+        to: { entityCui, year: 2023 },
+        order: 'increase',
+        limit: 1,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        meta: {
+          from: { totalRon: expected.fromTotal },
+          to: { totalRon: expected.toTotal },
+          matchedChangeRon: expected.matchedChangeRon,
+          reconciliation: expected.reconciliation,
+        },
+      });
+      expect(result.items).toHaveLength(expected.reconciliation === null ? 0 : 1);
+      if (expected.largestIncrease !== undefined)
+        expect(result.items?.[0]).toMatchObject(expected.largestIncrease);
+    }
+  );
+
+  it('retains bani and negative corrections across partial and unpaired observations', () => {
+    const before = [row('10', '1.35'), row('20', '-0.18'), row('30', '-0.02')];
+    const after = [row('10', '0.35'), row('20', '-0.10'), row('90', '0.01')];
+    expect(compareBudgetLines(before, after, 'economic', 'absolute', 1).meta).toMatchObject({
+      matchedChangeRon: '-0.92',
+      reconciliation: {
+        positiveChangesRon: '0.08',
+        negativeChangesRon: '-1',
+        unpairedFromRon: '-0.02',
+        unpairedToRon: '0.01',
+      },
+    });
+    for (const invalid of [
+      { ...before[0]!, firstEndMonth: 0 },
+      { ...after[0]!, lastEndMonth: 13 },
+    ]) {
+      for (const [a, b] of [
+        [[invalid], after],
+        [before, [invalid]],
+      ] as const)
+        expect(compareBudgetLines(a, b, 'economic', 'absolute', 1).meta).toMatchObject({
+          reason: 'unknown_cutoff',
+          reconciliation: null,
+        });
+    }
+  });
+
+  it('rejects duplicate codes on either side before joining or counting them', () => {
+    const a = row('10', '1'),
+      b = row('10', '2');
+    for (const [left, right] of [
+      [[a, b], [a]],
+      [[a], [a, b]],
+    ] as const) {
+      const result = compareBudgetLines(left, right, 'economic', 'absolute', 1);
+      expect(result.meta).toMatchObject({
+        reason: 'duplicate_codes',
+        comparedGroups: 0,
+        matchedChangeRon: null,
+        reconciliation: null,
+      });
+      expect(result.items).toEqual([]);
+    }
+  });
+  it('does not let other observations mask a reversed endpoint interval', () => {
+    const june = { firstEndMonth: 6, lastEndMonth: 6 };
+    const valid = row('11', '7', june);
+    const invalid = row('22', '2', { firstEndMonth: 10, lastEndMonth: 6 });
+    const result = compareBudgetLines([invalid, valid], [valid], 'economic', 'absolute', 1);
+    expect(result.meta).toMatchObject({ reason: 'unknown_cutoff', reconciliation: null });
   });
 
   it('partitions each side without counting a changed label twice', () => {

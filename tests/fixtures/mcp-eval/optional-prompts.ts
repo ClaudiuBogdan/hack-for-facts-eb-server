@@ -14,6 +14,11 @@ export const promptPlans = [
     ],
   },
   {
+    name: 'compare-bulletin-selections',
+    dataset: 'national-execution',
+    needs: ['get_budget_execution_releases', 'list_budget_execution_observations'],
+  },
+  {
     name: 'trace-purchase',
     dataset: 'direct',
     needs: [

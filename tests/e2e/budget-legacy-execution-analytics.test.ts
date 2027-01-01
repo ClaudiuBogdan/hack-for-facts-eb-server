@@ -2954,7 +2954,7 @@ registerBudgetPeriodEligibilityCases(it, rollbackTerritoryFixture);
 
 registerBudgetRankingPopulationCases(it, rollbackTerritoryFixture);
 
-registerBudgetMcpCases(it, rollbackTerritoryFixture);
+registerBudgetMcpCases(it, rollbackTerritoryFixture, () => db!);
 registerBudgetMoneyCases(it, rollbackTerritoryFixture);
 
 registerBudgetAnnualTableCases(it, rollbackTerritoryFixture);

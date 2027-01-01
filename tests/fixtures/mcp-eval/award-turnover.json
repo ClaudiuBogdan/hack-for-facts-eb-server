@@ -1,0 +1,18 @@
+{
+  "ro": "La furnizorul 870202, cât însumează contractele autorității 860101 atribuite individual în 2024, inclusiv cele subsecvente? Cum se compară cu cifra de afaceri? Ce putem spune despre încasări?",
+  "en": "For supplier 870202 and buyer 860101, compare individually attributable 2024 awards including call-offs with reported turnover. What does this establish about cash received?",
+  "supplier": "870202",
+  "buyer": "860101",
+  "year": 2024,
+  "turnoverRon": "1250000.00",
+  "ordinaryRon": "394500.00",
+  "callOffRon": "80500.00",
+  "jointRon": "120000.00",
+  "ceilingRon": "7600000.00",
+  "undatedRon": "47400.00",
+  "expected": {
+    "individualRon": "475000.00",
+    "percent": "38",
+    "cashReceived": null
+  }
+}

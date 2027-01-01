@@ -27,6 +27,10 @@ import {
 } from '../../fixtures/national-budget/source-world.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 
+import type {
+  ExecutionReleaseIndexDto,
+  ObservationConnectionDto,
+} from '@/modules/budget/core/national/dto.js';
 import type { ContributorRegistry, SourceContributor } from '@/modules/shared/index.js';
 import type { FastifyInstance } from 'fastify';
 import type { TransactionSettings } from 'kysely';
@@ -1157,6 +1161,66 @@ describe('GraphQL and MCP share one payload', () => {
     expect(item.results[0]?.periods.map((p) => [p.periodStart, p.reason])).toEqual(
       graphql.results[0]?.periods.map((p) => [p.periodStart, p.reason])
     );
+  });
+
+  it('follows a direct predecessor under one snapshot even when an older release returns', async () => {
+    const source = await mcp('get_budget_execution_releases', {
+      input: { months: { type: 'MONTH', selection: { dates: ['2025-06'] } }, revisionsPerMonth: 3 },
+    });
+    expect(source['ok']).toBe(true);
+    const { snapshot, months } = source['item'] as ExecutionReleaseIndexDto;
+    const [current, previous, initial] = months[0]?.revisions ?? [];
+    if (current === undefined || previous === undefined || initial === undefined)
+      throw new Error('Incomplete synthetic chain');
+    expect(current.previousSelectionId).toBe(previous.selectionId);
+    expect(previous.previousSelectionId).toBe(initial.selectionId);
+    expect(current.selectionId).not.toBe(initial.selectionId);
+    expect(current.release.releaseId).toBe(initial.release.releaseId);
+    expect(current.release.releaseId).not.toBe(previous.release.releaseId);
+
+    const read = (id: string, token: string) =>
+      mcp('list_budget_execution_observations', {
+        input: {
+          source: { selectionIds: id },
+          inputs: 'BGC',
+          itemIds: 'mfin.bgc.revenue.total',
+          periodRoles: 'CURRENT',
+          measures: 'AMOUNT',
+          dispositions: ['FACT', 'BLANK', 'UNRESOLVED', 'NONFINANCIAL'],
+        },
+        expectedSnapshot: token,
+        first: 2,
+      });
+    for (const entry of [current, previous]) {
+      const result = await read(entry.selectionId, snapshot);
+      expect(result['ok']).toBe(true);
+      const item = result['item'] as ObservationConnectionDto;
+      const link = entry.release.families.find((f) => f.family === 'BGC')?.document?.url;
+      expect(link).toMatch(/^https:\/\/example\.invalid\//u);
+      expect(item).toMatchObject({
+        snapshot,
+        pageInfo: { hasNextPage: false },
+        edges: [
+          {
+            selectionId: entry.selectionId,
+            node: {
+              releaseId: entry.release.releaseId,
+              catalogItem: { itemId: 'mfin.bgc.revenue.total' },
+              fiscalPeriod: { start: '2025-01-01', end: '2025-06-30' },
+              disposition: 'FACT',
+              unit: 'RON',
+              value: '310520639938.72993',
+              document: { url: link },
+              locator: null,
+            },
+          },
+        ],
+      });
+    }
+    await expect(read(previous.selectionId, 'e2.' + '0'.repeat(32))).resolves.toMatchObject({
+      ok: false,
+      meta: { reason: 'SNAPSHOT_CHANGED', currentSnapshot: snapshot },
+    });
   });
 
   it('serves all seven tools from the module', async () => {

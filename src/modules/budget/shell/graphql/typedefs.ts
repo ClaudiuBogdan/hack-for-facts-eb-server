@@ -232,6 +232,48 @@ const objectsAndQuery = /* GraphQL */ `
     entity: Entity
   }
 
+  "Report months for this authority only. Even December does not certify full-year amounts."
+  type BudgetTargetSourceMonths {
+    status: String!
+    sourceThroughMonth: Int
+    earliestMonth: Int
+    latestMonth: Int
+  }
+  type BudgetExpensePosition {
+    cui: CUI!
+    rank: Int!
+    tiedIncludingTarget: Int!
+    expenseRon: Money!
+    population: Int!
+    ronPerInhabitant: Money!
+    targetSourceMonths: BudgetTargetSourceMonths!
+  }
+  type BudgetExpenseSelection {
+    year: Int!
+    countyCodes: [String!]
+    regions: [String!]
+    minPopulation: Int
+    maxPopulation: Int
+    reportType: String!
+    frequency: String!
+    metric: String!
+    normalization: String!
+    isUat: Boolean!
+    isTerritorialExecutive: Boolean!
+  }
+  type BudgetExpenseBenchmark {
+    scope: BudgetExpenseSelection!
+    beforePopulationFilters: Int!
+    missingOrNonpositivePopulation: Int!
+    eligible: Int!
+    "Unweighted median across all eligible authorities, including the target if eligible."
+    medianRonPerInhabitant: Money
+    "Absent when no public target is eligible. No individual exclusion reason is exposed."
+    target: BudgetExpensePosition
+    peerSourceMonths: String!
+    populationSourceYear: String!
+  }
+
   type BudgetEntityRankingPageInfo {
     totalCount: Int!
     hasNextPage: Boolean!
@@ -487,6 +529,16 @@ const objectsAndQuery = /* GraphQL */ `
       yearTo: Int
       excludeTransfers: Boolean = false
     ): [BudgetSeriesPoint!]!
+    "Reported annual detailed expenses, nominal RON including transfers, per inhabitant. Rank among reporting UAT executives with positive population, counting sector halls separately. Peer months are unchecked, population vintage is not returned."
+    budgetExpenseBenchmark(
+      cui: CUI!
+      year: Int!
+      countyCodes: [String!]
+      regions: [String!]
+      minPopulation: Int
+      maxPopulation: Int
+    ): BudgetExpenseBenchmark
+
     "Bounded top-N entity ranking (MV path + normalization factor)."
     budgetEntityRanking(
       filter: BudgetRankingFilter

@@ -8,10 +8,12 @@
  *
  * `search_legal_acts` returns citations + grounded snippet + node locator (act +
  * node label + char range + portal deep link) so agent answers are verifiable —
- * WITHOUT claiming to serve full node text (§3.4). It never computes totals beyond
+ * only get_legal_node can also verify a short public article. It never computes totals beyond
  * graph edge counts it can ground.
  */
 
+import { ACT_TEXT_MASK_VERSION } from '@/common/privacy/act-text.js';
+import { CNP_MASK_VERSION } from '@/common/privacy/cnp.js';
 import {
   invalidInput,
   mcpToolError,
@@ -26,12 +28,14 @@ import {
   getLegalActLinksInput,
   getLegalActTimelineInput,
   getLegalNodeInput,
+  getLegalNodeSchema,
   getLegalRecentChangesInput,
   resolveLegalFiltersInput,
   searchLegalActsInput,
   LEGAL_MCP_KINDS,
 } from './io.js';
 import { legalReferencesWidgetUri } from './widgets/legal-references.gen.js';
+import { LEGAL_FOLD_MASK_VERSION } from '../../core/mask-runs.js';
 import {
   LEGAL_ORIGINAL_TEXT_CAVEAT,
   amendmentCountPhrase,
@@ -53,6 +57,7 @@ import {
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
 import { exposeBridged, unknownWhy } from '../../core/v2/bridge.js';
+import { parseDocumentRef, type V2DefaultForm } from '../../core/v2/forms.js';
 import { noticesShown } from '../../core/v2/notices.js';
 import { V2_CONSOLIDATION_CAVEAT } from '../../core/v2/search.js';
 
@@ -66,7 +71,7 @@ import type {
   LegalResolveDim,
   LegalVersionProvenance,
 } from '../../core/types.js';
-import type { V2DefaultForm } from '../../core/v2/forms.js';
+import type { ArticleReader } from '../repo/v2/article-v2.js';
 
 /** The client search page's `q` bound (`legalFinderSearchSchema`). */
 const CLIENT_SEARCH_Q_MAX = 400;
@@ -76,6 +81,7 @@ const REPEALED_LEFT_OUT =
   'O căutare după cuvinte nu include actele abrogate sau ieșite din vigoare; ca să le incluzi, folosește includeHistorical: true.';
 
 export interface LegalMcpDeps {
+  readonly article?: ArticleReader;
   readonly acts: LegalActsRepo;
   readonly graph: LegalGraphRepo;
   readonly outline: LegalOutlineRepo;
@@ -476,14 +482,61 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
   const getLegalNode: KernelMcpTool = {
     name: 'get_legal_node',
     title: 'Legal article and section locator',
+    strictInput: true,
     description:
-      'Locates an article, section or table by its exact path in a legal document. Returns its label and any available character range and reader link, without the provision text.',
+      'Exact article or section path in one legal document. Returns a locator and reader link. A short article can include public text on request. The edition alone cannot establish applicability.',
     inputShape: getLegalNodeInput,
     async handler(args): Promise<McpToolOutput> {
-      const documentId = str(args, 'documentId');
-      const path = str(args, 'path');
-      if (documentId === undefined || path === undefined) {
-        return mcpToolError(LEGAL_MCP_KINDS.node, invalidInput('documentId and path are required'));
+      const parsed = getLegalNodeSchema.safeParse(args);
+      if (!parsed.success || parsed.data.documentId.trim() === '' || parsed.data.path.trim() === '')
+        return mcpToolError(
+          LEGAL_MCP_KINDS.node,
+          invalidInput('Specify a documentId and an exact path. Only includeText is optional.')
+        );
+      const { documentId, path } = parsed.data;
+      if (parsed.data.includeText === true) {
+        const query = { documentId, path, includeText: true };
+        const unavailable = (reason: string): McpToolOutput => ({
+          ok: true,
+          kind: LEGAL_MCP_KINDS.node,
+          query,
+          items: [],
+          meta: { textStatus: reason },
+          summary:
+            'No verified article text for this selection. A locator alone cannot establish the wording or legal effect.',
+        });
+        if (deps.article === undefined || deps.v2 !== true)
+          return unavailable('unsupported_source');
+        if (parseDocumentRef(documentId).kind !== 'form') return unavailable('exact_form_required');
+        const reading = await deps.article(documentId, path);
+        if (reading.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, reading.error);
+        if (reading.value === null) return unavailable('unavailable');
+        const { entry, actId, edition, text, generationToken } = reading.value;
+        return {
+          ok: true,
+          kind: LEGAL_MCP_KINDS.node,
+          query,
+          link: `${actLink(actId)}?doc=${quoted(documentId)}&nod=${quoted(path)}`,
+          items: [{ ...entry, text }],
+          meta: {
+            textStatus: 'public_article',
+            actId,
+            edition: {
+              documentId,
+              versionKind: edition.versionKind,
+              versionDate: edition.versionDate,
+              portalLabelDate: edition.portalLabelDate,
+              caveat: edition.caveat,
+              sourceUrl: edition.sourceUrl,
+            },
+            generationToken,
+            bodyMask: `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`,
+            excerptMask: ACT_TEXT_MASK_VERSION,
+          },
+          summary:
+            (edition.versionKind === 'consolidare' ? 'Unofficial consolidation. ' : '') +
+            'Article as displayed in the selected edition. Display masks may apply. This establishes neither current force nor applicability.',
+        };
       }
       const res = await getOutlineEntry(outline, documentId, path);
       if (res.isErr()) return mcpToolError(LEGAL_MCP_KINDS.node, res.error);

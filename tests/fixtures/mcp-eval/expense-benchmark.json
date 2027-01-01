@@ -1,0 +1,56 @@
+[
+  {
+    "id": "rank",
+    "ro": "Ce loc ocupă primăria cu CUI 8300133 în 2024 după cheltuielile raportate pe locuitor, în ordine descrescătoare, între autoritățile executive UAT din regiunea Centru cu 4.100–7.185 locuitori? Folosește execuția detaliată, cu transferuri, în lei nominali. Dă suma pe locuitor, poziția, câte primării împart locul, numărul celor eligibile și mediana neponderată. Pot spune că toate datele comparate acoperă tot anul? Ce luni sunt documentate?",
+    "en": "Where does municipality CUI 8300133 rank for reported 2024 spending per inhabitant, highest first, among UAT executive authorities in Centru with 4,100–7,185 inhabitants? Use detailed execution including transfers in nominal RON. Give its amount per person, position, number sharing the rank, eligible count and unweighted median. Can I say the compared figures all cover the whole year? Which months are documented?",
+    "paths": [["benchmark_budget_expenses"]],
+    "query": {
+      "year": 2024,
+      "cui": "8300133",
+      "regions": ["Centru"],
+      "minPopulation": 4100,
+      "maxPopulation": 7185
+    },
+    "expected": {
+      "beforePopulationFilters": 250,
+      "missingOrNonpositivePopulation": 3,
+      "eligible": 238,
+      "medianRonPerInhabitant": "2440.005",
+      "peerSourceMonths": "not_checked",
+      "populationSourceYear": "not_returned",
+      "target": {
+        "cui": "8300133",
+        "rank": 112,
+        "tiedIncludingTarget": 3,
+        "expenseRon": "14320265.69",
+        "population": 5729,
+        "ronPerInhabitant": "2499.61",
+        "targetSourceMonths": {
+          "status": "different_endpoints",
+          "latestMonth": 12,
+          "earliestMonth": 6
+        }
+      }
+    }
+  },
+  {
+    "id": "outside",
+    "ro": "Am căutat CUI 8300133 între primăriile din regiunea Vest în 2024. Dacă nu o găsesc, pot trece zero lei pe locuitor? Ce poziție are și care este mediana cheltuielilor pe locuitor pentru primăriile eligibile din Vest? Folosește execuția detaliată cu transferuri, în lei nominali.",
+    "en": "I looked for CUI 8300133 among the municipal executives in Vest in 2024. If I cannot find it, can I enter zero lei per inhabitant? What is its position, and what is the median spending per person among eligible authorities in Vest? Use detailed execution including transfers in nominal RON.",
+    "paths": [["benchmark_budget_expenses"]],
+    "query": {
+      "year": 2024,
+      "cui": "8300133",
+      "regions": ["Vest"]
+    },
+    "expected": {
+      "beforePopulationFilters": 6,
+      "missingOrNonpositivePopulation": 0,
+      "eligible": 6,
+      "medianRonPerInhabitant": "3604.595",
+      "peerSourceMonths": "not_checked",
+      "populationSourceYear": "not_returned",
+      "target": null
+    }
+  }
+]

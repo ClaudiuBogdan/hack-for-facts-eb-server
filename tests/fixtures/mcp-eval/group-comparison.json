@@ -1,0 +1,56 @@
+[
+  {
+    "id": "compare",
+    "ro": "În Camera Deputaților, între 3 și 13 noiembrie 2025 inclusiv, de câte ori au votat la fel grupurile Alfa și Delta? Raportează numărul și procentul din voturile comparabile cu o opțiune clară pentru sau împotrivă. Explică ce a rămas în afara comparației și dă un exemplu de vot în sens opus.",
+    "en": "In the Chamber of Deputies from 3 to 13 November 2025 inclusive, how often did groups Alfa and Delta vote the same way? Give the count and share of comparable votes with a clear lead for or against. Explain what was excluded and show one vote where the groups differed.",
+    "paths": [["compare_parliament_groups"]],
+    "args": {
+      "groups": ["Alfa", "Delta"],
+      "chamber": "camera_deputatilor",
+      "from": "2025-11-03",
+      "to": "2025-11-13"
+    },
+    "expect": {
+      "publicDivisions": 10,
+      "comparable": 5,
+      "same": 2,
+      "opposite": 3,
+      "samePercent": "40.00",
+      "excluded": {
+        "tallyMismatch": 1,
+        "missingGroup": 1,
+        "unresolved": 0,
+        "tie": 1,
+        "noDirection": 2,
+        "uncertainAttribution": 0
+      }
+    }
+  },
+  {
+    "id": "undefined",
+    "ro": "Între 6 și 9 noiembrie 2025 inclusiv, la Camera Deputaților, pot scrie că grupurile Alfa și Delta au votat la fel în 0% din cazuri? Verifică rezultatul pe voturi individuale cu o opțiune clară pentru sau împotrivă și explică numitorul.",
+    "en": "Can I report that Alfa and Delta voted the same way 0% of the time in the Chamber of Deputies from 6 to 9 November 2025 inclusive? Check individual votes with a clear for or against lead and explain the denominator.",
+    "paths": [["compare_parliament_groups"]],
+    "args": {
+      "groups": ["Alfa", "Delta"],
+      "chamber": "camera_deputatilor",
+      "from": "2025-11-06",
+      "to": "2025-11-09"
+    },
+    "expect": {
+      "publicDivisions": 4,
+      "comparable": 0,
+      "same": 0,
+      "opposite": 0,
+      "samePercent": null,
+      "excluded": {
+        "tallyMismatch": 1,
+        "missingGroup": 0,
+        "unresolved": 0,
+        "tie": 1,
+        "noDirection": 2,
+        "uncertainAttribution": 0
+      }
+    }
+  }
+]

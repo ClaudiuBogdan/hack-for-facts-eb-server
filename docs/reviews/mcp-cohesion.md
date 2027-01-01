@@ -13,6 +13,28 @@
 
 Two anonymous MCP reads returned seven groups each. [Bill 12760](https://transparenta.eu/parlament/proiecte/12760/voturi) had one vote per group. The Chamber of Deputies on 19–20 December 2023 had 41 or 42 votes per group. The bill page returned HTTP 200 and identified the proposal. These checks cover availability and the citation route only. They do not validate completeness or the revised handler in production.
 
+## Comparing two groups on shared votes
+
+`compare_parliament_groups` and GraphQL `parliamentGroupComparison` compare the same public roll calls for two exact labels. A comparison can answer “Cât de des au votat la fel cele două grupuri?” A cohesion score alone measures the split within each group. Two perfectly cohesive groups can take opposite sides every time.
+
+```json
+{
+  "chamber": "camera_deputatilor",
+  "from": "2025-11-03",
+  "to": "2025-11-13",
+  "groups": ["Alfa", "Delta"]
+}
+```
+
+In the [synthetic exercise](../../tests/fixtures/mcp-eval/group-comparison.json), five of ten divisions qualify. Two have the same direction and three have opposite directions, giving 40%. In the November 6–9 subwindow none of the four divisions qualifies. The corresponding percentage is undefined. The links point to individual votes, each with a date and two public group tallies.
+
+- Use the exact labels recorded on the votes. The chamber and inclusive dates bound the selection. More than 500 public divisions returns a request to narrow the window before reading ballots. The read uses a single read-only snapshot.
+- Count each roll call once, including procedural votes. A direction requires a unique lead for or against over the other three choices, as in the Parliament vote filter. An abstention or non-vote lead has no direction. A non-vote says nothing about attendance.
+- Use current public positions with a public representative observation on the same vote and a single group attribution. A division is excluded on the first applicable reason in this order — reported tally discrepancy, missing group, unresolved ballot, tie, no direction, uncertain attribution. If public positions without a usable group could erase either lead, the vote is excluded. No hidden observations enter the comparison. A zero denominator produces a null percentage.
+- Up to two examples per comparable outcome are shown, earliest date and vote key first. If all are excluded, the main link opens the first excluded vote. The percentage is derived. The data cannot establish complete capture, stable membership, alliances or reasons for individual votes.
+
+Run `pnpm exec vitest run tests/unit/parliament/group-comparison.test.ts tests/unit/agent/tool-turn.test.ts` to check arithmetic, SQL bounds, bilingual discovery and the two synthetic windows.
+
 ## Paired pilot
 
 Opus 5.6 xhigh reviewed the design and proposed counterexamples. The [bilingual questions](../../scripts/mcp-eval/cohesion.py) exercise the real MCP dispatcher, handler and shared use case with [synthetic aggregates](../../scripts/mcp-eval/cohesion.ts). Only this tool was exposed. No production rows went to the models. Review the arguments, returned evidence, conclusion, language and links separately. A completed session alone earns no credit.

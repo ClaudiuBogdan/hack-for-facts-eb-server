@@ -140,7 +140,8 @@ export const makeBudgetRepo = (db: Db, options: BudgetRepoOptions = {}): BudgetR
   // rankings — rankings.ts
   // ───────────────────────────────────────────────────────────────────────────
 
-  const { rankEntities, rankEntitiesPage, rankCommitmentEntities } = makeRankingReads(ctx);
+  const { rankEntities, rankEntitiesPage, rankCommitmentEntities, benchmarkExpenses } =
+    makeRankingReads(ctx);
 
   // ───────────────────────────────────────────────────────────────────────────
   // classification aggregate + UAT/county heatmaps — aggregates.ts
@@ -177,6 +178,7 @@ export const makeBudgetRepo = (db: Db, options: BudgetRepoOptions = {}): BudgetR
     commitmentTimeseries,
     rankEntities,
     rankEntitiesPage,
+    benchmarkExpenses,
     rankCommitmentEntities,
     aggregateByClassification,
     readClassificationPair,

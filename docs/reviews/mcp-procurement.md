@@ -48,7 +48,55 @@ O valoare de 2.350,75 lei provine din singurul contract obișnuit. Două dintre 
 }
 ```
 
-The example shows 323.05 lei of ordinary awards and 426.95 lei of call-offs attributable individually. One joint award of 1,200 lei has no published allocation. Its value can appear for more than one supplier. The 5,000 lei framework limit is separate. Neither an allocation to one member nor cash received follows from the joint award.
+The example shows 323.05 lei of ordinary awards and 426.95 lei of call-offs attributable individually. The response leaves the 1,200 lei joint price unallocated. This price is already outside the individual subtotal and can appear for more than one supplier. The 5,000 lei framework limit is separate. Neither an allocation to one member nor cash received follows from the joint award.
+
+### Checking individual records
+
+**RO** · Care au fost primele două achiziții directe finalizate de autoritatea 863405 în 2023, inclusiv cele nereușite?
+
+**EN** · Which two direct purchases did buyer 863405 finalize first in 2023, including unsuccessful ones?
+
+```json
+{
+  "shape": "records",
+  "scope": { "authorityCui": "863405", "year": 2023, "grain": "direct_acquisition" },
+  "sort": "date_asc",
+  "pageSize": 2
+}
+```
+
+For `shape: "records"`, `aggregate_procurement` requires one `scope.grain`, either `contract` or `direct_acquisition`. For `shape: "stats"` an omitted grain can return several groups. Each group has its own count, date basis and coverage.
+
+Selected fields from the synthetic response are shown below. The example uses invented transactions and makes no claim about a real buyer.
+
+```json
+{
+  "query": {
+    "scope": {
+      "authorityCui": "863405",
+      "year": 2023,
+      "grain": "direct_acquisition"
+    },
+    "shape": "records"
+  },
+  "items": [
+    {
+      "date": "2023-02-20",
+      "status": "accepted",
+      "valueRon": "1850.35"
+    },
+    {
+      "date": "2023-04-06",
+      "status": "expired",
+      "valueRon": null
+    }
+  ]
+}
+```
+
+The accepted purchase contributes 1,850.35 lei, excluding VAT. The expired purchase has no counted amount. It cannot establish a zero price or a payment. Missing details in a record also cannot establish that the source never published them.
+
+For a supplier comparison, verify both parties under `query.scope`. A call-off and an agreement for the same parties in one year may be related. Their amounts and dates alone cannot prove a link. [Buyer and supplier checks](mcp-analytical-capabilities.md#check-which-filters-reach-a-tool) cover batches and dropped filters.
 
 ## Reading the result
 

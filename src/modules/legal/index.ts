@@ -76,6 +76,7 @@ import { makeLegalOutlineRepo } from './shell/repo/outline-repo.js';
 import { makeLegalRenderRepo } from './shell/repo/render-repo.js';
 import { makeLegalRetrievalRepo } from './shell/repo/retrieval-repo.js';
 import { makeLegalActsRepoV2 } from './shell/repo/v2/acts-repo-v2.js';
+import { makeV2ArticleReader } from './shell/repo/v2/article-v2.js';
 import { makeV2BridgeGate } from './shell/repo/v2/held-status.js';
 import { makeV2OutlineReader } from './shell/repo/v2/outline-v2.js';
 import { makeLegalRenderRepoV2, makeLegalRenderSourceV2 } from './shell/repo/v2/render-v2.js';
@@ -255,6 +256,7 @@ export const makeLegalModule = async (deps: LegalModuleDeps): Promise<LegalModul
     resolveDeps,
   });
   const actsMcpTools = makeLegalMcpTools({
+    ...(gate !== undefined && { article: makeV2ArticleReader(deps.db, gate) }),
     acts,
     graph,
     outline,

@@ -993,6 +993,46 @@ const objectsAndQuery = /* GraphQL */ `
     ballotsResolved: Int
   }
 
+  type ParliamentDivisionExample {
+    voteKey: ID!
+    day: Date!
+    same: Boolean!
+    positions: [ParliamentVoteGroupBreakdown!]!
+  }
+  "Each excluded division receives the first applicable reason in field order."
+  type ParliamentDivisionExclusions {
+    tallyMismatch: Int!
+    missingGroup: Int!
+    unresolved: Int!
+    tie: Int!
+    noDirection: Int!
+    "Unattributed public positions could erase at least one lead."
+    uncertainAttribution: Int!
+  }
+  type ParliamentExcludedDivision {
+    voteKey: ID!
+    day: Date!
+    reason: String!
+  }
+
+  type ParliamentGroupComparison {
+    chamber: ParliamentChamber!
+    groups: [String!]!
+    from: Date!
+    to: Date!
+    publicDivisions: Int!
+    comparable: Int!
+    same: Int!
+    opposite: Int!
+    "Percentage over comparable divisions. Null when none qualify."
+    samePercent: String
+    excluded: ParliamentDivisionExclusions!
+    firstExcluded: ParliamentExcludedDivision
+    "Earliest two recorded divisions per comparable outcome."
+    examples: [ParliamentDivisionExample!]!
+    examplesOnly: Boolean!
+  }
+
   type ParliamentGroupCohesion {
     groupName: String!
     forPct: Float!
@@ -1543,6 +1583,14 @@ const objectsAndQuery = /* GraphQL */ `
       roles: [String!]
       includeBallots: Boolean
     ): ParliamentActLineage
+    "Two exact labels at the vote, inclusive window, at most 500 public divisions. For or against must lead all four recorded choices outright in each group. Only public, unambiguously attributed positions count. Coverage can be incomplete."
+    parliamentGroupComparison(
+      groups: [String!]!
+      chamber: ParliamentChamber!
+      from: Date!
+      to: Date!
+    ): ParliamentGroupComparison
+
     "Party cohesion over a bounded vote set (billKey OR chamber+from+to; hard-cap 500 votes — a wider window returns an INVALID_INPUT error in errors[], the field itself null)."
     parliamentVoteCohesion(
       billKey: ID

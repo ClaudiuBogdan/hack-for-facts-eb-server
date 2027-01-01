@@ -7,10 +7,17 @@
  * `budget-repo.ts`). Moved out of the `makeBudgetRepo` closure unchanged; the
  * closure state it used arrives as the shared context.
  */
+import { Decimal } from 'decimal.js';
 import { sql, type RawBuilder, type SqlBool } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
-import { type ApiError, databaseError, invalidInput } from '@/modules/shared/index.js';
+import {
+  type ApiError,
+  databaseError,
+  invalidInput,
+  isUatPresentationTerritory,
+  serviceUnavailable,
+} from '@/modules/shared/index.js';
 
 import { isPerCapita } from './analytics.js';
 import { annualEvidence } from './annual-evidence.js';
@@ -27,6 +34,7 @@ import {
 } from './budget-repo-shared.js';
 import { publicEntityIdentitySql } from './legacy-entity-predicates.js';
 import { availableSingleYearMoneyFactor, singleYearMoneyFactor } from './money-factor.js';
+import { expensePeerScope, type ExpenseBenchmarkReader } from '../../core/benchmark.js';
 import {
   COMMITMENT_REPORT_TYPE_LABELS,
   EXECUTION_REPORT_TYPE_LABELS,
@@ -49,9 +57,22 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
   // rankings (MV path + factor; bounded top-N)
   // ───────────────────────────────────────────────────────────────────────────
 
-  const rankEntitiesPage = async (
-    q: EntityRankingPageQuery
-  ): Promise<Result<RankedEntityPage, ApiError>> => {
+  // Both projections use one candidate set, one population policy and the same
+  // public identity checks. An amount query may have no admitted money factor.
+  const prepareRanking = async (
+    q: EntityRankingPageQuery,
+    municipalPeers = false
+  ): Promise<
+    Result<
+      {
+        ctes: RawBuilder<unknown>;
+        order: RawBuilder<unknown>;
+        contributors: RawBuilder<unknown>;
+        reportLabel: string;
+      } | null,
+      ApiError
+    >
+  > => {
     const hasMoneyOptions = q.currency !== undefined || q.inflationAdjusted !== undefined;
     if (hasMoneyOptions && options.moneyFactors === undefined)
       return err({
@@ -113,7 +134,7 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
         ? await availableSingleYearMoneyFactor(options.moneyFactors, q.normalization, q.year, q)
         : await singleYearMoneyFactor(options.moneyFactors, q.normalization, q.year);
     if (money.isErr()) return err(money.error);
-    if (money.value === null) return ok({ items: [], total: 0 });
+    if (money.value === null) return ok(null);
     const multiplier = money.value;
     try {
       const conds: RawBuilder<unknown>[] = [
@@ -167,6 +188,12 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
               )})`
         );
       }
+      // A municipality comparison counts reporting authorities, including
+      // Bucharest sector halls. Do not mix in county executives even if a
+      // historical flag disagrees with the territory. This is not a sum of
+      // populations, so city and sector authorities are separate observations.
+      if (municipalPeers)
+        conds.push(sql`t.privacy_class='public'`, isUatPresentationTerritory('t'));
       if (q.isUat !== undefined) conds.push(sql`e.is_uat = ${q.isUat}`);
       if (q.isTerritorialExecutive !== undefined)
         conds.push(sql`e.is_territorial_executive = ${q.isTerritorialExecutive}`);
@@ -256,6 +283,40 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
           ${q.mainCreditorCui === undefined ? sql`` : sql`and a.main_creditor_cui = ${q.mainCreditorCui}`}
         order by a.main_creditor_cui
       )`;
+      // Preserve the original page projection. Give the benchmark median
+      // enough decimal places to order cent amounts even at large populations.
+      // Multiplying by exactly one sets a minimum scale without capping the sum.
+      return ok({
+        ctes: sql`
+        with candidates as (${candidates}),
+        populated as (
+          select r.entity_cui, r.entity_name, r.year, r.amount, r.territory_id,
+            r.county_code, r.county_name, r.entity_type, ${populationExpr} as population
+          from candidates r ${populationJoin}
+        ),
+        ranked as (
+          select r.*, case when ${options.moneyFactors === undefined || q.normalization !== 'PERCENT_GDP'} and r.population > 0 then ${municipalPeers ? sql`(r.amount * 1::numeric(41,40))` : sql`r.amount`} / r.population else null end as per_capita
+          from populated r where ${composeAnd(populationConds)}
+        )
+      `,
+        order,
+        contributors,
+        reportLabel,
+      });
+    } catch (error) {
+      return err(databaseError('prepareRanking failed', error));
+    }
+  };
+
+  const rankEntitiesPage = async (
+    q: EntityRankingPageQuery
+  ): Promise<Result<RankedEntityPage, ApiError>> => {
+    const prepared = await prepareRanking(q);
+    if (prepared.isErr()) return err(prepared.error);
+    if (prepared.value === null) return ok({ items: [], total: 0 });
+    const { ctes, order, contributors, reportLabel } = prepared.value;
+    const { limit } = q;
+    try {
       // A count row survives even when the requested offset is past the end.
       // This avoids recursively fetching another page (and another INS read).
       const { rows } = await sql<{
@@ -272,16 +333,7 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
         total_count: string;
         evidence?: AnnualEvidence;
       }>`
-        with candidates as (${candidates}),
-        populated as (
-          select r.entity_cui, r.entity_name, r.year, r.amount, r.territory_id,
-            r.county_code, r.county_name, r.entity_type, ${populationExpr} as population
-          from candidates r ${populationJoin}
-        ),
-        ranked as (
-          select r.*, case when ${options.moneyFactors === undefined || q.normalization !== 'PERCENT_GDP'} and r.population > 0 then r.amount / r.population else null end as per_capita
-          from populated r where ${composeAnd(populationConds)}
-        ),
+        ${ctes},
         totals as (select count(*)::text as total_count from ranked),
         page as (select r.* from ranked r order by ${order} limit ${limit} offset ${q.offset})
         select r.entity_cui, r.entity_name, r.year, r.amount::text, r.per_capita::text,
@@ -319,6 +371,84 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
       });
     } catch (error) {
       return err(databaseError('rankEntitiesPage failed', error));
+    }
+  };
+
+  const benchmarkExpenses: ExpenseBenchmarkReader['benchmarkExpenses'] = async (input) => {
+    // A current territorial population is not the selected year's population.
+    if (options.populationRelation === undefined)
+      return err(serviceUnavailable('Annual population unavailable.'));
+    const q = expensePeerScope(input);
+    const prepared = await prepareRanking({ ...q, limit: 1, offset: 0 }, true);
+    if (prepared.isErr()) return err(prepared.error);
+    if (prepared.value === null) return err(serviceUnavailable('Expense basis unavailable.'));
+    const { ctes, contributors, reportLabel } = prepared.value;
+    try {
+      const { rows } = await sql<{
+        entity_cui: string | null;
+        amount: string | null;
+        population: number | null;
+        per_capita: string | null;
+        matched: number;
+        missing: number;
+        eligible: number;
+        higher: number;
+        tied: number;
+        median: string | null;
+        evidence: AnnualEvidence | null;
+      }>`
+        ${ctes},
+        focus as (
+          select r.entity_cui,r.amount,r.population,r.per_capita,
+            ${annualEvidence(sql`r.entity_cui`, sql`r.year`, reportLabel, undefined, contributors)} as evidence
+          from ranked r where r.entity_cui=${input.cui}
+        ),
+        ordered as (
+          select amount,population,per_capita as v, row_number() over(order by per_capita,entity_cui) i,
+            count(*) over() n from ranked where per_capita is not null
+        ),
+        stats as (
+          select count(*)::int as eligible,
+            -- Positive denominators. Equal ratios can get different scales
+            -- under numeric division, so compare exact cross products.
+            count(*) filter(where o.amount * f.population > f.amount * o.population)::int as higher,
+            count(*) filter(where o.amount * f.population = f.amount * o.population)::int as tied,
+            (avg(o.v) filter(where o.i in ((o.n+1)/2,(o.n+2)/2)))::text as median
+          from ordered o left join focus f on true
+        )
+        select s.*,f.entity_cui,f.amount::text,f.population::int,f.per_capita::text,f.evidence,
+          (select count(*)::int from populated) as matched,
+          (select count(*)::int from populated where population is null or population<=0) as missing
+        from stats s left join focus f on true
+      `.execute(db);
+      const r = rows[0];
+      if (r === undefined || rows.length !== 1)
+        return err(serviceUnavailable('Expense comparison unavailable.'));
+      const target =
+        r.entity_cui === input.cui &&
+        r.amount !== null &&
+        r.population !== null &&
+        r.per_capita !== null &&
+        r.evidence !== null
+          ? {
+              cui: r.entity_cui,
+              rank: r.higher + 1,
+              tiedIncludingTarget: r.tied,
+              expenseRon: new Decimal(r.amount).toFixed(),
+              population: r.population,
+              ronPerInhabitant: new Decimal(r.per_capita).toFixed(),
+              targetSourceMonths: r.evidence,
+            }
+          : null;
+      return ok({
+        beforePopulationFilters: r.matched,
+        missingOrNonpositivePopulation: r.missing,
+        eligible: r.eligible,
+        medianRonPerInhabitant: r.median === null ? null : new Decimal(r.median).toFixed(),
+        target,
+      });
+    } catch (error) {
+      return err(databaseError('benchmarkExpenses failed', error));
     }
   };
 
@@ -381,5 +511,5 @@ export const makeRankingReads = (ctx: BudgetRepoContext) => {
     }
   };
 
-  return { rankEntities, rankEntitiesPage, rankCommitmentEntities };
+  return { rankEntities, rankEntitiesPage, rankCommitmentEntities, benchmarkExpenses };
 };

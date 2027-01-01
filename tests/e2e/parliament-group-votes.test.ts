@@ -3,6 +3,7 @@ import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it as vitestIt } from 'vitest';
 
+import { compareParliamentGroups } from '@/modules/parliament/core/group-comparison.js';
 import { makeParliamentRepo } from '@/modules/parliament/shell/repo/parliament-repo.js';
 
 import { startDisposablePostgres, teardownDisposablePostgres } from './disposable-postgres.js';
@@ -56,6 +57,27 @@ beforeAll(async () => {
       ('t:gone',     'senat',              '2026-01-06', 'public'),
       ('t:other',    'senat',              '2026-01-07', 'public'),
       ('t:hidden',   'senat',              '2026-01-08', 'restricted');
+    create table parliament.vote_observations (
+      observation_key text primary key, vote_key text, group_name text, privacy_class text);
+    create table parliament.vote_positions (
+      representative_observation_key text primary key, vote_key text, position_status text,
+      effective_choice text, is_current boolean, privacy_class text, group_name_variant_count int);
+    insert into parliament.bills values ('withheld', 'restricted');
+    insert into parliament.votes(vote_key,chamber,vote_date,bill_key)
+      select 'd:'||i, 'senat', date '2026-03-01', 'withheld' from generate_series(1,3)i;
+    insert into parliament.vote_observations
+      select v.vote_key||':'||i, v.vote_key, case when i<=2 then 'Alfa' else 'Delta' end,
+        case when i in(5,6) then 'restricted' else 'public' end
+      from parliament.votes v cross join generate_series(1,11)i where v.vote_key like 'd:%';
+    insert into parliament.vote_positions
+      select v.vote_key||':'||i, v.vote_key,
+        case when v.vote_key='d:3' and i=10 then 'unknown_marker' else 'confirmed' end,
+        case when v.vote_key='d:3' and i=10 then null when i<=2 then 'pentru' else 'impotriva' end,
+        i<>9, case when i in(7,8) then 'restricted' else 'public' end,
+        case when i>4 then 2 else 1 end
+      from parliament.votes v cross join generate_series(1,11)i where v.vote_key like 'd:%'
+        and (i<=9 or v.vote_key='d:2' or (i=10 and v.vote_key='d:3'));
+
     insert into parliament.vote_group_counts
       (vote_key, member_chamber, group_name, pentru, impotriva, abtinere, nu_a_votat,
        conflicting_choice) values
@@ -107,4 +129,43 @@ it('without a stance gives every vote the group took part in, each once', async 
 it('takes the name of the group exactly', async () => {
   expect((await read({ group: 'G2' })).keys).toEqual(['t:other']);
   expect((await read({ group: 'g1' })).keys).toEqual([]);
+});
+
+it('counts only joined public evidence and masks the bill independently from the vote', async () => {
+  const repo = makeParliamentRepo(db!);
+  const result = await compareParliamentGroups(repo, {
+    chamber: 'senat',
+    from: '2026-03-01',
+    to: '2026-03-01',
+    groups: ['Alfa', 'Delta'],
+  });
+  expect(result).toMatchObject({
+    value: {
+      publicDivisions: 3,
+      comparable: 1,
+      samePercent: '0.00',
+      examples: [{ voteKey: 'd:1', same: false }],
+      excluded: { uncertainAttribution: 1, unresolved: 1 },
+    },
+  });
+  expect(await repo.findVote('d:1')).toMatchObject({ value: { voteKey: 'd:1', billKey: null } });
+  const detail = await repo.voteGroupBreakdown('d:1');
+  expect(detail._unsafeUnwrap()).toHaveLength(2);
+  const batch = (
+    await repo.voteGroupBreakdowns(['d:2', 'd:1', 'd:1', 'no-such-vote'])
+  )._unsafeUnwrap();
+  expect(batch.size).toBe(2);
+  expect(batch.has('no-such-vote')).toBe(false);
+  expect(batch.get('d:1')).toEqual(detail._unsafeUnwrap());
+  // Equal-size groups have the same stable order on list and detail paths.
+  expect(batch.get('d:1')?.map((row) => row.groupName)).toEqual(['Alfa', 'Delta']);
+  expect(batch.get('d:2')).toEqual((await repo.voteGroupBreakdown('d:2'))._unsafeUnwrap());
+  expect((await repo.voteGroupBreakdowns([]))._unsafeUnwrap().size).toBe(0);
+
+  expect(detail._unsafeUnwrap()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ groupName: 'Alfa', pentru: 2 }),
+      expect.objectContaining({ groupName: 'Delta', impotriva: 2 }),
+    ])
+  );
 });

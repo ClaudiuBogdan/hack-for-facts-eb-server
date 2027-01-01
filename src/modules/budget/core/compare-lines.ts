@@ -10,13 +10,18 @@ const sum = (rows: readonly ComparisonGroup[]) =>
 const observation = (groups: readonly ComparisonGroup[]) => {
   const starts = groups.map((g) => g.firstEndMonth ?? 0);
   const ends = groups.map((g) => g.lastEndMonth ?? 0);
-  const first = groups.length > 0 ? Math.min(...starts) : 0;
-  const last = groups.length > 0 ? Math.max(...ends) : 0;
+  const valid = (month: number) => Number.isInteger(month) && month >= 1 && month <= 12;
+  const verified =
+    groups.length > 0 &&
+    starts.every((v, i) => valid(v) && v <= (ends[i] ?? 0)) &&
+    ends.every(valid);
+  const first = verified ? Math.min(...starts) : null;
+  const last = verified ? Math.max(...ends) : null;
   return {
     groups: groups.length,
     totalRon: groups.length === 0 ? null : sum(groups).toFixed(),
-    earliestEndMonth: first >= 1 && first <= 12 ? first : null,
-    latestEndMonth: last >= 1 && last <= 12 ? last : null,
+    earliestEndMonth: first,
+    latestEndMonth: last,
   };
 };
 
@@ -30,6 +35,11 @@ const keyOf = (row: ComparisonGroup, axis: ComparisonAxis) => {
 
 const sameLabel = (a: string | null, b: string | null) =>
   a !== null && a.trim() !== '' && a.trim() === b?.trim();
+
+const duplicateCodes = (rows: readonly ComparisonGroup[], axis: ComparisonAxis) => {
+  const codes = rows.map((row) => keyOf(row, axis)).filter((key) => key !== null);
+  return new Set(codes).size !== codes.length;
+};
 
 /** A difference needs two reported values at one cutoff. One-sided groups are not zeroes. */
 export const compareBudgetLines = (
@@ -53,7 +63,9 @@ export const compareBudgetLines = (
           ? 'mixed_cutoffs'
           : a.latestEndMonth !== b.latestEndMonth
             ? 'different_cutoffs'
-            : null;
+            : duplicateCodes(from, axis) || duplicateCodes(to, axis)
+              ? 'duplicate_codes'
+              : null;
 
   const leftKeys = new Set(from.map((row) => keyOf(row, axis)));
   const right = new Map(to.map((row) => [keyOf(row, axis), row]));
@@ -112,6 +124,35 @@ export const compareBudgetLines = (
       },
     ];
   });
+  // Use the entire matched population. A top-N or increases-only page must
+  // not change the gross amounts. Unpaired figures are observations on their
+  // own side and are never reported as changes from an assumed zero.
+  let increases = ZERO,
+    decreases = ZERO,
+    pairedFrom = ZERO,
+    pairedTo = ZERO;
+  for (const { difference, item } of paired) {
+    if (difference.gt(0)) increases = increases.plus(difference);
+    else if (difference.lt(0)) decreases = decreases.plus(difference);
+    pairedFrom = pairedFrom.plus(item.fromRon);
+    pairedTo = pairedTo.plus(item.toRon);
+  }
+  const movements =
+    paired.length === 0
+      ? null
+      : {
+          positiveChangesRon: increases.toFixed(),
+          negativeChangesRon: decreases.toFixed(),
+          unpairedFromRon:
+            from.length === paired.length || a.totalRon === null
+              ? null
+              : legacyDecimal(a.totalRon).minus(pairedFrom).toFixed(),
+          unpairedToRon:
+            to.length === paired.length || b.totalRon === null
+              ? null
+              : legacyDecimal(b.totalRon).minus(pairedTo).toFixed(),
+        };
+
   const matching = paired.filter(
     ({ difference }) =>
       order === 'absolute' || (order === 'increase' ? difference.gt(0) : difference.lt(0))
@@ -141,10 +182,8 @@ export const compareBudgetLines = (
           withoutCodeTo: to.filter((row) => keyOf(row, axis) === null).length,
         }),
       allGroupsPaired: complete,
-      matchedChangeRon:
-        paired.length === 0
-          ? null
-          : paired.reduce((total, x) => total.plus(x.difference), ZERO).toFixed(),
+      matchedChangeRon: paired.length === 0 ? null : increases.plus(decreases).toFixed(),
+      reconciliation: movements,
       eligibleGroups: matching.length,
       more: matching.length > limit,
       tiedAtLimit: last !== undefined && next !== undefined && magnitude(last).eq(magnitude(next)),

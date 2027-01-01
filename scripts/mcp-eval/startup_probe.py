@@ -92,6 +92,9 @@ def probe(mode, delay, order=None):
         if order is not None:
             path = root / "timeline"
             events = path.read_text().splitlines() if path.exists() else []
+            if order in refresh.FILTERS:
+                return dict(version=version, mode=order, exit=code, offered=stub.requests,
+                            events=events, delivery=refresh.delivery(events))
             return dict(version=version, mode=order, exit=code, events=events,
                         offered=stub.requests, observed=refresh.observed(order, stub.requests, events))
         return dict(mode=mode, delayMs=delay, exit=code, listed=(root/"listed").exists(),
@@ -103,8 +106,18 @@ if __name__ == "__main__":
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--delay", type=int, nargs="+")
     action.add_argument("--refresh", action="store_true", help="Inspect visibility after a list change")
+    action.add_argument("--arguments", action="store_true", help="Compare emitted and delivered filters")
     parser.add_argument("--modes", nargs="+", choices=("auto", "legacy", "warm"))
     args = parser.parse_args()
+    if args.arguments:
+        if args.modes:
+            parser.error("--arguments uses only the warm local fixture")
+        intact = True
+        for mode in refresh.FILTERS:
+            result = probe("warm", 0, mode)
+            print(json.dumps(result), flush=True)
+            intact &= result["exit"] == 0 and result["delivery"] == "preserved"
+        sys.exit(0 if intact else 1)
     if args.refresh:
         if args.modes:
             parser.error("--refresh uses only the warm local fixture")

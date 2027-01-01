@@ -1,6 +1,7 @@
 /** Native annual population composition; the budget module never reads INS itself (moved from `src/app`, X/F6). */
 import { err, type Result } from 'neverthrow';
 
+import { attachChangePopulation } from './change-population.js';
 import { populationRelation } from './population-relation.js';
 import { preloadFactors } from './preloaded-factors.js';
 import { budgetMoneyPlan, type BudgetMoneyOptions } from '../../core/money-options.js';
@@ -50,12 +51,15 @@ export function makeNativeBudgetRepo(deps: NativeBudgetRepoDeps): BudgetRepo {
       );
     },
     executionTimeseries: async (query) => {
-      if (!perCapita(query.normalization)) return base.executionTimeseries(query);
+      if (!perCapita(query.normalization) && query.includePopulationChange !== true)
+        return base.executionTimeseries(query);
       const ready = await prepare(query.normalization, query);
       if (ready.isErr()) return err(ready.error);
-      return deps.population.withSnapshot((snapshot) =>
-        snapshotRepo(snapshot, ready.value).executionTimeseries(query)
-      );
+      return deps.population.withSnapshot(async (snapshot) => {
+        const result = await snapshotRepo(snapshot, ready.value).executionTimeseries(query);
+        if (result.isErr() || query.includePopulationChange !== true) return result;
+        return attachChangePopulation(snapshot, query, result.value);
+      });
     },
     // Both entrypoints need the snapshot: the base top-N method closes over its
     // own page implementation. TOTAL also returns annual population metadata.
@@ -64,6 +68,13 @@ export function makeNativeBudgetRepo(deps: NativeBudgetRepoDeps): BudgetRepo {
       if (ready.isErr()) return err(ready.error);
       return deps.population.withSnapshot((snapshot) =>
         snapshotRepo(snapshot, ready.value).rankEntities(query)
+      );
+    },
+    benchmarkExpenses: async (query) => {
+      const ready = await prepare('PER_CAPITA');
+      if (ready.isErr()) return err(ready.error);
+      return deps.population.withSnapshot((snapshot) =>
+        snapshotRepo(snapshot, ready.value).benchmarkExpenses(query)
       );
     },
     rankEntitiesPage: async (query) => {

@@ -5,12 +5,13 @@
  * kernel `{ ok, kind, query?, link?, item|items?, summary? }` object. Naming
  * `<verb>_parliament_<noun>` (§6.3). NEVER emits excluded columns (§2.6).
  *
- * Nine tools (discovery + query families, §6.3):
+ * Ten tools (discovery + query families, §6.3):
  *   resolve_parliament_filters   (discovery) → kind 'resolution'
  *   get_parliament_law_lineage   (marquee)   → kind 'lineage'
  *   get_parliament_vote                     → kind 'vote'
  *   get_parliament_member_activity           → kind 'member_activity'
  *   rank_parliament_vote_cohesion            → kind 'cohesion'
+ *   compare_parliament_groups               → kind 'group_directions'
  *   search_parliament_speeches               → kind 'speeches'
  *   search_parliament_stenogram_sessions     → kind 'stenogram_sessions'  (canonical SEARCH)
  *   get_parliament_stenogram_session         → kind 'stenogram_transcript' (canonical READ)
@@ -25,6 +26,7 @@ export const PARLIAMENT_MCP_KINDS = {
   vote: 'vote',
   memberActivity: 'member_activity',
   cohesion: 'cohesion',
+  comparison: 'group_directions',
   speeches: 'speeches',
   stenogramSessions: 'stenogram_sessions',
   stenogramTranscript: 'stenogram_transcript',
@@ -215,6 +217,16 @@ export const getParliamentSpeechContextInput = {
       "A speech key: canonical ('canon:cdep:9043#00042') or legacy ('cdep:cdep_stenogram:9043:9:718'). A legacy key is redirected to its canonical block, or to the sitting alone when no single block could be proven."
     ),
 };
+
+export const groupComparisonInput = z.strictObject({
+  groups: z
+    .array(z.string().trim().min(1).max(100))
+    .length(2)
+    .describe('Two exact group names as recorded on votes, available in the cohesion result.'),
+  chamber: z.enum(['camera_deputatilor', 'senat', 'comun']),
+  from: z.iso.date().describe('Inclusive start date.'),
+  to: z.iso.date().describe('Inclusive end date.'),
+});
 
 export const rankParliamentVoteCohesionInput = {
   billKey: z

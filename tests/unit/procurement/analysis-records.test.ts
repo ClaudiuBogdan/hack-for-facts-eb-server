@@ -1,12 +1,18 @@
 import { GraphQLError } from 'graphql';
 import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { parseAnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
-import { analysisRecords, analysisStats } from '@/modules/procurement/core/analysis-usecases.js';
+import {
+  analysisRecords,
+  analysisStats,
+  RECORDS_GRAINS,
+} from '@/modules/procurement/core/analysis-usecases.js';
 import { hasDaSupplierName } from '@/modules/procurement/shell/graphql/no-store.js';
 import { makeProcurementResolvers } from '@/modules/procurement/shell/graphql/resolvers.js';
 import { makeProcurementMcpTools } from '@/modules/procurement/shell/mcp/tools.js';
+import { kernelToolInputSchema } from '@/modules/shared/index.js';
 
 import { BUILD_ID, fakeAnalysisRepo, generation, verdict } from './analysis-fakes.js';
 
@@ -372,6 +378,30 @@ describe('procurementRecords transport', () => {
     expect(JSON.stringify(out)).not.toContain('acoperis');
     // The internal flag never reaches a response.
     expect(JSON.stringify(out)).not.toContain('titleWithheld');
+  });
+
+  it('distinguishes a one-population list from statistics across populations', async () => {
+    const { repo, calls } = fakeAnalysisRepo();
+    const { tool } = surfaces(repo, {} as ProcurementRepo);
+    const scope = { authorityCui: '864101', year: 2024 };
+    const missing = await tool.handler({ shape: 'records', scope });
+    expect(missing).toMatchObject({ ok: false, errorType: 'InvalidInput' });
+    expect(calls).toEqual([]);
+
+    const schema = z.toJSONSchema(kernelToolInputSchema(tool), { io: 'input' });
+    for (const grain of RECORDS_GRAINS) {
+      expect(schema).toMatchObject({
+        properties: {
+          scope: { properties: { grain: { description: expect.stringContaining(grain) } } },
+        },
+      });
+      expect(missing.error).toContain(grain);
+    }
+    const combined = await tool.handler({ shape: 'stats', scope });
+    expect(combined.ok).toBe(true);
+    for (const grain of RECORDS_GRAINS) {
+      expect(combined.items).toContainEqual(expect.objectContaining({ grain }));
+    }
   });
 
   it('serves the same page through MCP shape=records', async () => {
