@@ -135,7 +135,10 @@ describe('Parliament MCP scope', () => {
     });
     expect(out.item).not.toHaveProperty('billKey');
     expect(out.item).not.toHaveProperty('ballots');
+    expect(out.item).not.toHaveProperty('outcome');
+    expect(out.item).toMatchObject({ tally: { pentru: 275, impotriva: 0 } });
     expect(out.summary).toContain('disagree');
+    expect(out.summary).toContain('The counts alone do not say whether the motion carried');
   });
 
   it('requires an exact vote key and never reads a group for a missing public division', async () => {
@@ -182,15 +185,16 @@ describe('Parliament MCP scope', () => {
       ),
       clientBaseUrl: 'https://example.test',
     }).find((t) => t.name === 'get_parliament_vote')!;
-    expect(await vote.handler({ voteKey: 'senat:10-AB' })).toMatchObject({
+    const out = await vote.handler({ voteKey: 'senat:10-AB' });
+    expect(out).toMatchObject({
       ok: true,
       link: 'https://example.test/parlament/voturi/senat/senat%3A10-AB',
       item: {
         sourceUrl: null,
-        outcome: null,
         groupBreakdown: [],
       },
     });
+    expect(out.item).not.toHaveProperty('outcome');
   });
 
   it('applies legislature to groups and rejects it for person lookup before reading', async () => {
@@ -238,6 +242,24 @@ describe('Parliament MCP scope', () => {
       },
     });
     expect(result.summary).toContain('one mandate only');
+  });
+
+  it('gives the choice of a member in each vote, and no result of the vote', async () => {
+    const row = { voteKey: 'V29', choice: 'pentru', outcome: 'adoptat' } as ParliamentMemberVote;
+    const tool = makeParliamentMcpTools({
+      ...deps(
+        makeRepo({
+          findMember: () => okp({ mandateKey: '1:2024:21', personId: null } as ParliamentMember),
+          listMemberVotes: () => okp({ items: [row], next: null, total: 1 }),
+        })
+      ),
+      clientBaseUrl: 'https://example.test',
+    }).find((t) => t.name === 'get_parliament_member_activity')!;
+    const result = await tool.handler({ mandateKey: '1:2024:21', kinds: ['votes'] });
+    const { votes } = result.item as { votes: Record<string, unknown>[] };
+    expect(votes).toHaveLength(1);
+    expect(votes[0]).toMatchObject({ voteKey: 'V29', choice: 'pentru' });
+    expect(votes[0]).not.toHaveProperty('outcome');
   });
 
   it('rejects conflicting and missing scopes before reading', async () => {
@@ -666,6 +688,23 @@ describe('getLineageForAct — marquee assembly + ballots gate', () => {
       'unreported for / 0 against / unreported abstained / 2 did not vote'
     );
     expect(result.link).toBe('https://example.test/legislation/acts/10');
+  });
+
+  it('gives the counts and the role of a vote, and no result of its own', async () => {
+    const repo = makeRepo({
+      billsForActId: () => okp([]),
+      votesForActId: () => okp([lineageRow('senat:1', 'final_rejection')]),
+    });
+    const tool = makeParliamentMcpTools({
+      ...deps(repo),
+      clientBaseUrl: 'https://example.test',
+    }).find((entry) => entry.name === 'get_parliament_law_lineage')!;
+    const result = await tool.handler({ actId: '10' });
+    const { votes } = result.item as { votes: Record<string, unknown>[] };
+    expect(votes).toHaveLength(1);
+    expect(votes[0]).toMatchObject({ role: 'final_rejection', tally: { pentru: 275 } });
+    expect(votes[0]).not.toHaveProperty('outcome');
+    expect(tool.description).toContain('The counts alone do not say whether a vote carried');
   });
 
   it.each([

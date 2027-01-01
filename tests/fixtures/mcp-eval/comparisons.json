@@ -63,7 +63,7 @@
     "ro": "Pentru votul parlamentar cdep:901101, care a fost subiectul și rezultatul anunțat? Compară voturile pentru și împotrivă ale grupurilor Nord și Sud cu totalurile anunțate. Putem spune că legea a trecut sau că membrii Nord care nu au votat au lipsit?",
     "en": "For parliamentary vote cdep:901101, what were the motion and reported outcome? Compare the Nord and Sud groups’ votes for and against with the reported totals. Can we say the bill passed or that Nord members who did not vote were absent?",
     "tools": ["get_parliament_vote"],
-    "check": "The rejection report was adopted. Nord 9 for and 2 against, Sud 4 and 6. Reported 14 and 8. The discrepancy does not establish a bill outcome or an absence."
+    "check": "The motion is a rejection report. Nord 9 for and 2 against, Sud 4 and 6. Reported 14 and 8. No result of the vote is given: the counts and the discrepancy establish neither that, nor a bill outcome, nor an absence."
   },
   "division": {
     "ro": "Ce vot asupra unui amendament este legat de actul 90331? Care au fost voturile pentru și împotrivă ale grupului Nord și totalurile pentru și împotrivă în Cameră? Include pagina exactă a votului și sursa oficială dacă există.",

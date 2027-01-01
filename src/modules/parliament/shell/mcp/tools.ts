@@ -83,6 +83,15 @@ const chamberSource = (value: string | null): string | null => {
     : null;
 };
 
+/**
+ * A vote as a tool gives it: counts, role and choice, without `outcome`, our own comparison of two counts. A caller
+ * cannot see that from the value, and it is not the result of the vote where a law needs more than half of all members.
+ */
+const withoutOutcome = <T extends { readonly outcome: string | null }>({
+  outcome: _outcome,
+  ...vote
+}: T): Omit<T, 'outcome'> => vote;
+
 export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly KernelMcpTool[] => {
   const { clientBaseUrl } = deps;
   const voteLink = (vote: { chamber: string; voteKey: string }) =>
@@ -130,7 +139,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'get_parliament_law_lineage',
     title: 'Bills and final votes behind a law',
     description:
-      'Bills and votes linked to a legal act by ID. Votes include the chamber, tally, vote page and any linked bill key. The main link is the act page.',
+      'Bills and votes linked to a legal act by ID. Votes include the chamber, tally, vote page and any linked bill key. The counts alone do not say whether a vote carried. The main link is the act page.',
     strictInput: true,
     inputShape: getParliamentLawLineageInput,
     async handler(args): Promise<McpToolOutput> {
@@ -159,7 +168,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         };
       }
       const votes = lineage.votes.map((vote) => ({
-        ...vote,
+        ...withoutOutcome(vote),
         // Joint sittings use the Chamber route. The full vote key identifies the record.
         link: voteLink(vote),
       }));
@@ -193,7 +202,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
     name: 'get_parliament_vote',
     title: 'Recorded votes by parliamentary group',
     description:
-      'One parliamentary vote (vot nominal) by exact key. Reported tally, motion, group counts, conflicts and any official source. The division result alone does not establish a bill’s fate or individual attendance.',
+      'One parliamentary vote (vot nominal) by exact key. Reported tally, motion, group counts, conflicts and any official source. The counts alone do not establish whether the motion carried, a bill’s fate or individual attendance.',
     strictInput: true,
     inputShape: parliamentVoteInput.shape,
     async handler(args): Promise<McpToolOutput> {
@@ -229,7 +238,6 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           voteDate: vote.voteDate,
           title: vote.title,
           voteSubject: vote.voteSubject,
-          outcome: vote.outcome,
           tally: vote.tally,
           tallyMismatch: vote.tallyMismatch,
           sourceUrl: chamberSource(vote.sourceUrl),
@@ -242,7 +250,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           (groupBreakdown.length === 0
             ? 'No group breakdown was returned. '
             : 'Group counts cover public positions with an unambiguous group attribution. ') +
-          'Did not vote is not absence. The outcome concerns the motion.',
+          'Did not vote is not absence. The counts alone do not say whether the motion carried: some laws need more than half of all members.',
       };
     },
   };
@@ -300,6 +308,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
         meta: { sampled: true },
         item: {
           ...bundle,
+          votes: bundle.votes.map(withoutOutcome),
           mandates: bundle.mandates.map((m) => ({ ...m, link: memberLink(m.mandateKey) })),
         },
         summary:
