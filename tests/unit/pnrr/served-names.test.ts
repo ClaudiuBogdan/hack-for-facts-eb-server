@@ -171,7 +171,7 @@ describe('the PNRR repository every surface gets', () => {
     const read = (await repo.getDashboardSnapshot())._unsafeUnwrap();
     if (read.kind !== 'snapshot') throw new Error('no snapshot');
     expect(f.asked).toEqual([[COMPANY, PERSON]]);
-    expect(read.snapshot.observations[900]?.beneficiaryName).toBe('TE*****U FI***V');
+    expect(read.snapshot.observations[900]?.beneficiaryName).toBe('T*** F***');
     expect(pauses).toBe(4);
     // The history masks all its rows at once; the groups of an uncoded name span the parts.
     const whole = (await repo.getProjectHistory('any'))._unsafeUnwrap();
