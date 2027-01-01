@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { buildUatTable } from '@/modules/elections/core/uat-table.js';
 import { getElectionResult, getElectionUatTable } from '@/modules/elections/core/usecases.js';
 import { makeElectionsRepo } from '@/modules/elections/shell/repo/elections-repo.js';
 
@@ -187,6 +188,27 @@ describe('elections repository SQL', () => {
     ).toBe(true);
   });
 
+  it('keeps the annulled day even on an empty page without a contest', async () => {
+    const db = makeCapturingDb([], {
+      respond: (query) =>
+        query.includes('active_serving_occurrences')
+          ? [{ publication_id: '7', event_key: 'ro:presidential:2024', status: 'annulled' }]
+          : respond(query),
+    });
+    const page = await makeElectionsRepo(db, true).listResultScopes({
+      occurrenceKey: 'ro:presidential:2024:2024-11-24',
+      office: 'president',
+      scopeType: 'county',
+      contestKey: null,
+      ...PAGE,
+    });
+    expect(page._unsafeUnwrap()).toMatchObject({
+      items: [],
+      occurrenceStatus: 'annulled',
+      contestStatus: null,
+    });
+  });
+
   it('answers an inactive occurrence or event with null after the anchor read', async () => {
     const captured: CapturedQuery[] = [];
     const repo = makeElectionsRepo(makeCapturingDb(captured), true);
@@ -323,7 +345,19 @@ describe('UAT table scope targets', () => {
           return [{ siruta_code: siruta, name: 'Public UAT', county_code: countyCode }];
         if (query.includes('from elections.turnout_figures'))
           return [
-            { scope_key: 'uat:' + siruta, contest_key: contest, measure: 'valid', value: '77' },
+            {
+              scope_key: 'uat:' + siruta,
+              contest_key: contest,
+              measure: 'valid',
+              value: '77',
+              construction: 'summed_leaves',
+              source_level: 'pv_lines',
+              finality: 'final',
+              geographic_completeness: 'complete',
+              includes_diaspora: null,
+              status: 'UNCHECKED',
+              issues: [],
+            },
           ];
         return [];
       },
@@ -338,6 +372,10 @@ describe('UAT table scope targets', () => {
       place: { placeKey: 'uat:' + siruta },
       turnout: [{ measure: 'valid', value: '77' }],
     });
+    const record = result._unsafeUnwrap();
+    if (record === null) throw new Error('Missing UAT table');
+    const table = buildUatTable({ occurrenceKey: OCCURRENCE, office, countyCode }, record);
+    expect(table._unsafeUnwrap()).toMatchObject({ siruta: [siruta], valid: ['77'] });
     const roster = captured.find((q) => q.sql.includes('from core.territories'));
     expect(roster?.sql).toContain("privacy_class = 'public'");
     expect(roster?.sql).toContain("'sector'");
@@ -355,7 +393,8 @@ describe('UAT table scope targets', () => {
     for (const q of facts) {
       expect(q.parameters).toEqual(expect.arrayContaining(['7', OCCURRENCE, office, [contest]]));
       expect(q.sql).toMatch(/\b[tf]\.contest_key = any\(\$\d+::text\[\]\)/u);
-      expect(q.parameters.filter(Array.isArray)).toEqual([[contest]]);
+      expect(q.sql).toMatch(/\b[tf]\.scope_key = any\(\$\d+::text\[\]\)/u);
+      expect(q.parameters.filter(Array.isArray)).toEqual([[contest], ['uat:' + siruta]]);
       expect(q.sql).not.toMatch(/reported_labels|source_pointer|to_jsonb/);
       expect(
         q.sql.includes('elections.result_tallies') && q.sql.includes('elections.turnout_figures')
@@ -617,7 +656,10 @@ describe('UAT table scope targets', () => {
       await getElectionUatTable({ repo }, { ...request, actorKeys: ['party-a', 'party-b'] })
     )._unsafeUnwrap();
     const facts = captured.filter((q) => q.sql.includes('value::text as value'));
-    for (const q of facts) expect(q.parameters.filter(Array.isArray)).toEqual([['AB', 'CJ']]);
+    for (const q of facts) {
+      expect(q.parameters.filter(Array.isArray)).toEqual([['AB', 'CJ']]);
+      expect(q.sql).not.toContain('scope_key = any(');
+    }
     expect(facts).toHaveLength(2);
     const detail = (
       await getElectionResult({ repo }, { ...request, contestKey: 'AB', scopeKey: 'uat:1017' })

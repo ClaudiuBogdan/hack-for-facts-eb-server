@@ -1274,9 +1274,20 @@ describe('elections results — real DDL, real app, external fixture', () => {
     expect(page.status, page.raw).toBe(200);
     expect(page.body.meta?.page?.total).toBe(1);
     expect(page.body.data).toMatchObject([{ place: { placeKey: 'uat:1026', name: 'ALBAC' } }]);
+    const byKey = await rest(url + '&placeSearch=uat:1026');
+    expect(byKey.body.meta?.page?.total).toBe(1);
+    expect(byKey.body.data).toMatchObject([{ place: { placeKey: 'uat:1026' } }]);
     const empty = await rest(url + '&placeSearch=restrictionat');
     expect(empty.body.meta?.page?.total).toBe(0);
     expect(empty.body.data).toEqual([]);
+    // "at" and "nt" are inside "uat:" and "county:", the kinds of every key: only a code or a name may match them.
+    expect((await rest(url + '&placeSearch=at')).body.meta?.page?.total).toBe(0);
+    const counties = `/results?occurrenceKey=${encodeURIComponent(DEC)}&office=chamber&scopeType=county&contestKey=${encodeURIComponent(MINORITIES)}`;
+    expect((await rest(counties)).body.meta?.page?.total).toBe(2);
+    expect((await rest(counties + '&placeSearch=nt')).body.meta?.page?.total).toBe(0);
+    expect((await rest(counties + '&placeSearch=county:CJ')).body.data).toMatchObject([
+      { place: { placeKey: 'county:CJ' } },
+    ]);
   });
 
   it('never derives diaspora participation and marks national figures that include the diaspora', async ({

@@ -28,7 +28,7 @@ audited generation; the server reads only that generation.
 | `serving_contests` + `core.territories` names          | `ElectionContest`, `ElectionPlace`                                       |
 | `serving_competitors`                                  | `ElectionCompetitor` (party and minority keys are the spine `actor_key`) |
 | `result_tallies`                                       | `ElectionTally` (votes, and mandates per allocation phase)               |
-| `serving_candidacies` + `candidate_tallies`             | `ElectionTally.candidate` (printed public ballot name)                    |
+| `serving_candidacies` + `candidate_tallies`            | `ElectionTally.candidate` (printed public ballot name)                   |
 | `turnout_figures`                                      | `ElectionTurnoutFigure`                                                  |
 | `figure_coverage`                                      | `ElectionCoverageCell`                                                   |
 
@@ -57,7 +57,9 @@ generations stay internal.
 - A vote share is of the same scope's valid votes, only when both count the same
   voters (completeness, missing places, diaspora inclusion, all voters).
 - Participation (voted / registered) only when both are complete, unflagged and not
-  SUSPECT, and never for the diaspora (its registration does not bound it).
+  SUSPECT, and never for the diaspora (its registration does not bound it). One flag
+  does not withhold it: `HISTORICAL_UAT_BOUNDARIES` at a locality, which is about
+  comparing elections, not about the place's own two counts.
   The 2016, 2020 and 2024 parliamentary returns, the 2024 local election and the 2021 and 2025 local by-elections include supplementary lists in item a. The result reader adds `PROTOCOL_LIST_TOTAL` to this registered figure and withholds the participation percentage.
 - A race (leader, runner-up, margin in votes and points, tie) only inside a
   contest, only when every vote tally of the place counts the same voters and none
@@ -69,17 +71,17 @@ generations stay internal.
 
 ## 4. Surfaces
 
-| REST (`/api/v1/elections`)                                                   | GraphQL                | MCP                           |
-| ---------------------------------------------------------------------------- | ---------------------- | ----------------------------- |
-| `GET /issue-descriptions`                                                    | `electionIssueDescriptions` | —                         |
-| `GET /events`                                                                | `electionEvents`       | `list_election_events`        |
-| `GET /events/lookup?eventKey`                                                | `electionEvent`        | `get_election_event`          |
-| `GET /contests?occurrenceKey&offices&statuses&jurisdictionTypes&countyCodes` | `electionContests`     | `list_election_contests`      |
-| `GET /contests/lookup?contestKey`                                            | `electionContest`      | —                             |
-| `GET /results/lookup?occurrenceKey&office&scopeKey[&contestKey]`             | `electionResult`       | `get_election_result`         |
-| `GET /results?occurrenceKey&office&scopeType[&contestKey]`                   | `electionResultScopes` | `list_election_result_scopes` |
-| `GET /uat-table?occurrenceKey&office[&countyCode][&actorKeys]`                 | `electionUatTable`     | —                             |
-| `GET /competitors?eventKey&kinds`                                            | `electionCompetitors`  | `list_election_competitors`   |
+| REST (`/api/v1/elections`)                                                   | GraphQL                     | MCP                           |
+| ---------------------------------------------------------------------------- | --------------------------- | ----------------------------- |
+| `GET /issue-descriptions`                                                    | `electionIssueDescriptions` | —                             |
+| `GET /events`                                                                | `electionEvents`            | `list_election_events`        |
+| `GET /events/lookup?eventKey`                                                | `electionEvent`             | `get_election_event`          |
+| `GET /contests?occurrenceKey&offices&statuses&jurisdictionTypes&countyCodes` | `electionContests`          | `list_election_contests`      |
+| `GET /contests/lookup?contestKey`                                            | `electionContest`           | —                             |
+| `GET /results/lookup?occurrenceKey&office&scopeKey[&contestKey]`             | `electionResult`            | `get_election_result`         |
+| `GET /results?occurrenceKey&office&scopeType[&contestKey][&placeSearch]`     | `electionResultScopes`      | `list_election_result_scopes` |
+| `GET /uat-table?occurrenceKey&office[&countyCode][&actorKeys]`               | `electionUatTable`          | —                             |
+| `GET /competitors?eventKey&kinds`                                            | `electionCompetitors`       | `list_election_competitors`   |
 
 All three call the same usecases. REST decodes the query, checks it against a
 TypeBox schema per route, and answers with the shared envelope and
@@ -94,6 +96,10 @@ unique constituency contest whose jurisdiction equals that place in the active p
 occurrence and office. Both the list and the detail preserve the contest's tallies, turnout
 and participation. `contest` and `race` stay null on the office aggregate. A place enters the
 list only when it has figures. A national minority contest has a different jurisdiction.
+
+`placeSearch` keeps the places whose name, printed historical name, county code or SIRUTA
+contains the text, without diacritics. The kind in a key (`county:`, `uat:`) is searched only
+by a text that begins with one, so a full key finds its own place.
 
 For each office, the event catalogue’s `firstCountyTotal` is the first place key in that same
 county list, ordered with PostgreSQL’s `"C"` collation. An edition with figures only for Alba

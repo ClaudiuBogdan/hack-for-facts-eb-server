@@ -153,6 +153,46 @@ describe('elections GraphQL and MCP parity', () => {
     }
   });
 
+  it('points both referendum answers to the outcome and voting period', async () => {
+    const eventKey = 'ro:referendum:2018';
+    const args = { occurrenceKey: eventKey + ':2018-10-06', office: 'referendum:q1' };
+    const row = {
+      place: { placeKey: 'county:AB', name: 'Alba', countyCode: 'AB', countyName: 'Alba' },
+      tallies: [],
+      turnout: [
+        {
+          measure: 'valid',
+          value: '10',
+          construction: 'published',
+          sourceLevel: 'published_total',
+          finality: 'final',
+          geographicCompleteness: 'complete',
+          includesDiaspora: null,
+          status: 'VERIFIED',
+          issues: [],
+        },
+      ],
+    };
+    const detail = vi
+      .spyOn(repo, 'result')
+      .mockResolvedValue(ok({ ...args, ...row, eventKey, contest: null, coverage: [] }));
+    const list = vi
+      .spyOn(repo, 'listResultScopes')
+      .mockResolvedValue(ok({ items: [row], total: 1 }));
+    try {
+      const one = await callTool('get_election_result', { ...args, scopeKey: 'county:AB' });
+      const many = await callTool('list_election_result_scopes', { ...args, scopeType: 'county' });
+      for (const read of [one, many]) {
+        expect(read['summary']).toContain('get_election_event');
+        expect(read['summary']).toContain('referendumValidity');
+        expect(read['summary']).toContain('ballotEndDate');
+      }
+    } finally {
+      detail.mockRestore();
+      list.mockRestore();
+    }
+  });
+
   it('returns the same events and event detail on both surfaces', async () => {
     const page = await gql(`{ electionEvents { items { ${EVENT_FIELDS} } total hasMore } }`);
     expect(page.body.errors, page.raw).toBeUndefined();
@@ -220,6 +260,43 @@ describe('elections GraphQL and MCP parity', () => {
         })
       )['items']
     );
+  });
+
+  it('keeps the count and race on an annulled contest page', async () => {
+    const args = {
+      occurrenceKey: OCCURRENCE,
+      office: 'county_council',
+      contestKey: COUNCIL,
+      scopeType: 'uat' as const,
+    };
+    const page = (await repo.listResultScopes({ ...args, page: 1, pageSize: 20 }))._unsafeUnwrap();
+    if (page === null) throw new Error('Missing breakdown');
+    const status = { occurrenceStatus: 'held', contestStatus: 'annulled' };
+    const spy = vi.spyOn(repo, 'listResultScopes').mockResolvedValue(ok({ ...page, ...status }));
+    try {
+      const read = await gql(
+        `query($o:ID!, $c:ID!) {
+          electionResultScopes(occurrenceKey:$o, office:"county_council", contestKey:$c, scopeType:uat) {
+            occurrenceStatus contestStatus items { race { leader { votes } } }
+          }
+        }`,
+        { o: OCCURRENCE, c: COUNCIL }
+      );
+      const items = [{ race: { leader: { votes: '1200' } } }, {}];
+      expect(read.body.data?.['electionResultScopes']).toMatchObject({ ...status, items });
+      const result = await callTool('list_election_result_scopes', args);
+      expect(result).toMatchObject({ meta: status, items });
+      expect(result['summary']).toContain('The contest was annulled.');
+      spy.mockResolvedValue(ok({ items: [], total: 0, occurrenceStatus: 'annulled' }));
+      const empty = await callTool('list_election_result_scopes', {
+        occurrenceKey: 'ro:presidential:2024:2024-11-24',
+        office: 'president',
+        scopeType: 'county',
+      });
+      expect(empty['summary']).toContain('The vote on this day was annulled.');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('answers an unpublished occurrence as NOT_FOUND on GraphQL and as a failure on MCP', async () => {
@@ -306,6 +383,26 @@ describe('elections GraphQL and MCP parity', () => {
     });
   });
 
+  it('distinguishes a withheld rate from missing turnout counts', async () => {
+    const result = await callTool('list_election_result_scopes', {
+      occurrenceKey: OCCURRENCE,
+      office: 'county_council',
+      contestKey: COUNCIL,
+      scopeType: 'uat',
+    });
+    expect(result['items']).toContainEqual(
+      expect.objectContaining({
+        participation: null,
+        turnout: expect.arrayContaining([
+          expect.objectContaining({ measure: 'registered', issues: ['PROTOCOL_LIST_TOTAL'] }),
+          expect.objectContaining({ measure: 'voted' }),
+        ]),
+      })
+    );
+    expect(result['summary']).toContain('no percentage is given');
+    expect(result['summary']).toContain('The turnout field still lists available counts.');
+  });
+
   it('limits the missing contest hint to a genuinely empty unkeyed selection', async () => {
     const args = { occurrenceKey: OCCURRENCE, office: 'mayor', scopeType: 'uat' };
     const empty = await callTool('list_election_result_scopes', args);
@@ -349,6 +446,24 @@ describe('elections GraphQL and MCP parity', () => {
     expect(missing['summary']).toContain('Turnout rate unavailable');
   });
 
+  it('labels filtered competitor totals separately from the page size', async () => {
+    const args = { eventKey: EVENT, pageSize: 1 };
+    const filtered = await callTool('list_election_competitors', {
+      ...args,
+      filter: { kinds: { in: ['party'] } },
+    });
+    expect(filtered['summary']).toBe(
+      `2 competitor(s) in ${EVENT} match the filter; page 1 shows 1.`
+    );
+    const empty = await callTool('list_election_competitors', {
+      ...args,
+      filter: { kinds: { in: [] } },
+    });
+    expect(empty['summary']).toContain('0 competitor(s) in ' + EVENT + ' match the filter');
+    const all = await callTool('list_election_competitors', args);
+    expect(all['summary']).not.toContain('match the filter');
+  });
+
   it('distinguishes an omitted field, an empty operation and an explicit empty set', async () => {
     const contests = { occurrenceKey: OCCURRENCE };
     expect(
@@ -363,6 +478,20 @@ describe('elections GraphQL and MCP parity', () => {
     expect(await callTool('list_election_contests', contests)).toMatchObject({
       ok: true,
       meta: { total: 2 },
+    });
+  });
+
+  it('reports a key mismatch when a council contest is used for mayor', async () => {
+    const read = await callTool('get_election_result', {
+      occurrenceKey: OCCURRENCE,
+      office: 'mayor',
+      contestKey: COUNCIL,
+      scopeKey: 'uat:1017',
+    });
+    expect(read).toMatchObject({
+      ok: true,
+      item: null,
+      summary: 'No result matches this combination of occurrence, office, contest and place keys.',
     });
   });
 
@@ -391,6 +520,20 @@ describe('elections GraphQL and MCP parity', () => {
 });
 
 describe('elections GraphQL contract', () => {
+  it('explains UNCHECKED the same way for published and summed figures', async () => {
+    const meaning = 'UNCHECKED means the figure has not been independently confirmed.';
+    const read = await gql('{ __type(name: "ElectionFigureStatus") { description } }');
+    expect(read.body.data?.['__type']).toMatchObject({
+      description: expect.stringContaining(meaning),
+    });
+    for (const name of [
+      'list_election_contests',
+      'get_election_result',
+      'list_election_result_scopes',
+    ])
+      expect(tools.find((tool) => tool.name === name)?.description).toContain(meaning);
+  });
+
   it('serves the complete issue glossary anonymously', async () => {
     const read = await gql('{ electionIssueDescriptions { code description } }');
     expect(read.body.errors, read.raw).toBeUndefined();

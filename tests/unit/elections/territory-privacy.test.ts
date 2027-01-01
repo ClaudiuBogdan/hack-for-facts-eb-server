@@ -82,6 +82,28 @@ describe('public election territories', () => {
       expect(sql).toContain("to_jsonb(t)->>'reported_place_name'");
     }
   });
+  it.each([
+    ['1017', "lower(regexp_replace(s.scope_key, '^(county|uat):', ''))"],
+    ['uat:1017', 'lower(s.scope_key)'],
+  ])(
+    'searches the kind in a place key only for a term that begins with one: %s',
+    async (placeSearch, key) => {
+      const { repo, captured } = fixture();
+      await repo.listResultScopes({
+        ...request,
+        scopeType: 'uat',
+        placeSearch,
+        page: 1,
+        pageSize: 1,
+      });
+      const searches = captured.filter((q) => q.sql.includes('from core.territories r'));
+      expect(searches).toHaveLength(2);
+      for (const { sql, parameters } of searches) {
+        expect(sql).toContain(key);
+        expect(parameters).toContain(placeSearch);
+      }
+    }
+  );
   it('retains the printed historical UAT name alongside public county metadata on both reads', async () => {
     const historicalName = 'Comuna din anul votului';
     const { repo } = fixture(historicalName);
