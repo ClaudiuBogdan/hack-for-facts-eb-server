@@ -1104,6 +1104,8 @@ const objectsAndQuery = /* GraphQL */ `
     publicMoney: CompanyPublicMoney
     "The period of the direct acquisitions in publicMoney, also when publicMoney is null. Read with publicMoney: when one fails, so does the other."
     directPurchaseCoverage: CompanyDirectPurchaseCoverage
+    "The publisher's own day of the project list the pnrr_commitment records in publicMoney were taken from: not a load time. Null when the company has none, when they come from another source, and when the day is not known. It is read after the sums: when a new list arrives in between, one answer can have its day beside the earlier sums."
+    pnrrCommitmentsAsOf: Date
     "The ANAF-ASSUMED main activity (never an ONRC principal flag), read only when selected (or when caenActivities selects isMainCaen / matchesAssumedMainCode), under the SAME pin, then rechecked fresh after every other part of this Company settled and once more when the whole operation settled. Unreadable surfaces are availability UNAVAILABLE, never an error of this Company. Nullable: a part refused (e.g. the main activity changed twice during the request) is this field's error."
     mainActivity: CompanyMainActivityRead
     asOf: CompanyAsOf!

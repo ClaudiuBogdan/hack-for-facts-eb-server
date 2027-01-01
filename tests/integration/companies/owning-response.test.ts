@@ -845,6 +845,36 @@ describe('GraphQL company(cui): the owning Company is decided after ALL its sele
     });
   });
 
+  it("gives the day of the commitments' list beside the money, from the same read", async () => {
+    const world = makeWorld();
+    const app = await buildApp(world);
+    const shown = (await world.flows.getIncomingMoney(CUI, 50))._unsafeUnwrap();
+    const given = (commitmentsAsOf: string | null) =>
+      vi
+        .mocked(world.flows.getIncomingMoney)
+        .mockClear()
+        .mockResolvedValueOnce(ok({ ...shown, commitmentsAsOf }));
+    const both = `{ company(cui: "${CUI}") { publicMoney { totalRon } pnrrCommitmentsAsOf } }`;
+    given('2026-03-01');
+    expect((await gql(app, both)).body).toEqual({
+      data: {
+        company: { publicMoney: { totalRon: '1500.00' }, pnrrCommitmentsAsOf: '2026-03-01' },
+      },
+    });
+    expect(vi.mocked(world.flows.getIncomingMoney).mock.calls.map((call) => call[2])).toEqual([
+      { omitTopPayers: true, commitmentsDay: true },
+    ]);
+    // Not known: none, without an error, and the sums stay.
+    given(null);
+    expect((await gql(app, both)).body).toEqual({
+      data: { company: { publicMoney: { totalRon: '1500.00' }, pnrrCommitmentsAsOf: null } },
+    });
+    // Nobody reads it without asking for it.
+    given('2026-03-01');
+    await gql(app, `{ company(cui: "${CUI}") { publicMoney { totalRon topPayers { cui } } } }`);
+    expect(vi.mocked(world.flows.getIncomingMoney).mock.calls).toEqual([[CUI, 50]]);
+  });
+
   it('two Company roots are each refused on their own path', async () => {
     const world = makeWorld();
     world.state.churn = true;

@@ -47,6 +47,10 @@ import type { ProdDatabase } from '../db/types.js';
 
 type Db = Kysely<ProdDatabase>;
 
+interface FlowsLog {
+  warn(obj: unknown, msg?: string): void;
+}
+
 const cuiColumnFor = (direction: FlowDirection): 'payer_cui' | 'payee_cui' =>
   direction === 'in' ? 'payee_cui' : 'payer_cui';
 
@@ -238,7 +242,57 @@ const yearRowsOf = async (
   }));
 };
 
-const readFlows = (db: Db): FlowsRepo => ({
+const COMMITMENT_FLOW = 'pnrr_commitment';
+/** The source of the commitments taken from a release's project list. */
+const COMMITMENT_LIST_SOURCE = 'pnrr_release_projects';
+
+/**
+ * The publisher's own day of the project list a payee's commitments were taken from. Their rows do not
+ * hold it: the loader closes its receipt in the transaction that writes them, and the last one that
+ * wrote, or found nothing to write, names their release. The active release can be newer than the
+ * rows, so it is not asked. Null while a commitment of the payee comes from another source, and
+ * after the loader put the rows of that source back.
+ */
+const commitmentsDayOf = async (db: Db, payee: string): Promise<string | null> => {
+  const { rows } = await sql<{ day: string | null }>`
+    select to_char(l.as_of at time zone 'UTC', 'YYYY-MM-DD') as day
+      from (
+        select n.notes ->> 'mode' as mode, n.notes ->> 'release' as release_id
+          from etl.load_runs r
+          cross join lateral (
+            select case when pg_input_is_valid(r.notes, 'jsonb') then r.notes::jsonb end as notes
+          ) n
+         where r.source_id = ${COMMITMENT_LIST_SOURCE} and r.status = 'succeeded'
+           and n.notes ->> 'outcome' in ('ok', 'nothing')
+         order by r.finished_at desc nulls last, r.run_id desc
+         limit 1
+      ) run
+      join etl.pnrr_release_lanes l on l.release_id = run.release_id and l.lane = 'mipe_projects'
+     where run.mode <> 'switch-back'
+       and not exists (
+         select 1 from flows.money_flows f
+          where f.payee_cui = ${payee} and f.flow_type = ${COMMITMENT_FLOW}
+            and f.source_id <> ${COMMITMENT_LIST_SOURCE}
+       )`.execute(db);
+  return rows[0]?.day ?? null;
+};
+
+/** The day alone fails to none, with a line in the log: the sums beside it are whole without it. */
+const commitmentsDayOrNone = async (
+  db: Db,
+  payee: string,
+  log: FlowsLog
+): Promise<string | null> => {
+  try {
+    return await commitmentsDayOf(db, payee);
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
+    log.warn({ code }, "The day of the PNRR commitments' list could not be read");
+    return null;
+  }
+};
+
+const readFlows = (db: Db, log: FlowsLog): FlowsRepo => ({
   async getFlowSummary(
     cui: string,
     direction: FlowDirection,
@@ -313,6 +367,8 @@ const readFlows = (db: Db): FlowsRepo => ({
    * and the canonical-name lookup after them on the same connection:
    *  1. the payee's flows by year and kind, as in getFlowSummary (`yearRowsOf`);
    *  2. getTopCounterparties' read for direction 'in', with payer code and flow type as tiebreak.
+   * With `commitmentsDay` the day of the commitments' list comes last, a read of its own: a load that
+   * ends between the sums and the day leaves the new day beside the earlier sums, once.
    * Each is a plain aggregate the planner can run with parallel workers, and each keeps the
    * pool's statement timeout to itself. Two snapshots, as the pair has.
    */
@@ -345,6 +401,14 @@ const readFlows = (db: Db): FlowsRepo => ({
           payers.map((r) => r.cui)
         );
 
+        // After the sums, and only for a payee that has commitments.
+        const commitmentsAsOf =
+          options.commitmentsDay !== true
+            ? undefined
+            : rows.some((row) => row.flowType === COMMITMENT_FLOW)
+              ? await commitmentsDayOrNone(conn, cui, log)
+              : null;
+
         return ok({
           summary: summaryOfYears('in', rows, true),
           topPayers: payers.map((r) => ({
@@ -355,6 +419,7 @@ const readFlows = (db: Db): FlowsRepo => ({
             flowCount: Number(r.count),
           })),
           directPurchasesThrough: null,
+          ...(commitmentsAsOf !== undefined && { commitmentsAsOf }),
         });
       });
     } catch (error) {
@@ -648,4 +713,5 @@ const readFlows = (db: Db): FlowsRepo => ({
 });
 
 /** The flows repository, with the identifier refusal ahead of every party read. */
-export const makeFlowsRepo = (db: Db): FlowsRepo => withPartyCodeRefusal(readFlows(db));
+export const makeFlowsRepo = (db: Db, log: FlowsLog = console): FlowsRepo =>
+  withPartyCodeRefusal(readFlows(db, log));

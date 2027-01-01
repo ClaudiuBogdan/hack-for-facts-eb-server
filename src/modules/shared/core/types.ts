@@ -349,6 +349,12 @@ export interface IncomingMoney {
   readonly topPayers: readonly Counterparty[];
   /** The day of the newest direct purchase it could hold; null while the release counts none at all. */
   readonly directPurchasesThrough: IsoDate | null;
+  /**
+   * The publisher's own day of the project list the PNRR commitments in `summary` were taken from.
+   * Only when asked for (`commitmentsDay`). Null without commitments, for commitments of another
+   * source, and while the day is not known.
+   */
+  readonly commitmentsAsOf?: IsoDate | null;
 }
 
 /** One year of a party's direct purchases, by their finalization day; null for those without one. */

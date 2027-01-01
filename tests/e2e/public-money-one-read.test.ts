@@ -17,6 +17,9 @@
  * whole monthly summary, also when the newest year is incomplete and when a middle month
  * is missing.
  *
+ * The day of the list the PNRR commitments were taken from: by the last receipt of their loader, and
+ * none wherever that receipt does not speak for the rows.
+ *
  * Docker-guarded: skips when no container runtime is reachable (fails under
  * TEST_E2E_REQUIRED=1, as the other disposable-Postgres suites).
  */
@@ -66,6 +69,81 @@ const NO_NUMBER = '9940007';
 const LONG = '9999999999999';
 /** Exactly 10 characters (served). */
 const TEN = '9940000010';
+
+/** Commitments of the release's list. */
+const LISTED = '9940021';
+/** Commitments of the list before it. */
+const OLD_LIST = '9940022';
+/** Both. */
+const BOTH_LISTS = '9940023';
+
+/**
+ * The loader's receipts and the releases' dates: the data repo's own statements
+ * (20260611T220000 companies_domain, 20260726T150000 pnrr_release_project_resolution).
+ */
+const RECEIPTS_DDL = `
+create table etl.load_runs (
+  run_id       bigint generated always as identity primary key,
+  source_id    text not null,
+  target_table text not null,
+  started_at   timestamptz not null default now(),
+  finished_at  timestamptz,
+  rows_loaded  bigint,
+  status       text not null default 'running',
+  notes        text
+);
+create table etl.pnrr_releases (
+  release_id text primary key
+    check (release_id ~ '^pnrr-release-v1:pnrr-v2-[0-9]{8}T[0-9]{6}Z-[a-z0-9]+$'),
+  release_kind text not null check (
+    release_kind in ('operational_snapshot', 'backfill', 'corrective')
+  ),
+  source_run_id text not null unique,
+  release_state text not null default 'draft' check (
+    release_state in ('draft', 'validated', 'active', 'superseded', 'rejected')
+  ),
+  manifest_digest text not null,
+  source_snapshot_at timestamptz not null,
+  validated_at timestamptz,
+  activated_at timestamptz,
+  superseded_at timestamptz,
+  warnings jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+create table etl.pnrr_release_lanes (
+  release_id text not null references etl.pnrr_releases (release_id),
+  lane text not null,
+  lane_epoch text not null,
+  row_count bigint not null check (row_count >= 0),
+  key_digest text not null,
+  content_digest text not null,
+  derived_generation text,
+  capability_state text not null check (
+    capability_state in ('served', 'degraded', 'abstained')
+  ),
+  as_of timestamptz,
+  suspended boolean not null default false,
+  warnings jsonb not null default '[]'::jsonb,
+  primary key (release_id, lane)
+);`;
+const RELEASE_A = 'pnrr-release-v1:pnrr-v2-20260302T100000Z-aaaa';
+const RELEASE_B = 'pnrr-release-v1:pnrr-v2-20260316T100000Z-bbbb';
+const LISTS_SEED = `
+insert into etl.pnrr_releases (release_id, release_kind, source_run_id, release_state, manifest_digest,
+                               source_snapshot_at, activated_at) values
+  ('${RELEASE_A}', 'operational_snapshot', 'a', 'superseded', 'a', '2026-03-01T00:00:00Z', '2026-03-02T11:00:00Z'),
+  ('${RELEASE_B}', 'operational_snapshot', 'b', 'active', 'b', '2026-03-15T00:00:00Z', '2026-03-16T11:00:00Z');
+insert into etl.pnrr_release_lanes (release_id, lane, lane_epoch, row_count, key_digest, content_digest,
+                                    capability_state, as_of) values
+  ('${RELEASE_A}', 'mipe_projects', '1', 1, 'k', 'c', 'served', '2026-03-01T22:30:00Z'),
+  ('${RELEASE_A}', 'mipe_indicators', '1', 1, 'k', 'c', 'served', '2026-02-01T00:00:00Z'),
+  ('${RELEASE_B}', 'mipe_projects', '2', 1, 'k', 'c', 'served', '2026-03-15T00:00:00Z');
+insert into flows.money_flows (flow_type, source_id, source_ref, payer_name, payee_cui, amount_ron, flow_year) values
+  ('pnrr_commitment', 'pnrr_release_projects', 'pnrr_project:l1', 'PNRR', '${LISTED}', 100.00, 2024),
+  ('pnrr_commitment', 'pnrr_release_projects', 'pnrr_project:l2', 'PNRR', '${LISTED}', 50.00, 2023),
+  ('pnrr_commitment', 'pnrr', 'pnrr_commitment:o1', 'PNRR', '${OLD_LIST}', 70.00, 2024),
+  ('pnrr_commitment', 'pnrr_release_projects', 'pnrr_project:b1', 'PNRR', '${BOTH_LISTS}', 10.00, 2024),
+  ('pnrr_commitment', 'pnrr', 'pnrr_commitment:b2', 'PNRR', '${BOTH_LISTS}', 10.00, 2024);`;
 
 const payer = (i: number) => String(9950000 + i);
 /** The tied payers: equal sums, placed so the tie straddles the 50th place. */
@@ -197,10 +275,14 @@ beforeAll(async () => {
   const client = new pg.Client({ connectionString: container.getConnectionUri() });
   await client.connect();
   try {
-    await client.query('create schema core; create schema flows; create schema budget;');
+    await client.query(
+      'create schema core; create schema flows; create schema budget; create schema etl;'
+    );
     await client.query(FLOWS_DDL);
     await client.query(BUDGET_DDL);
+    await client.query(RECEIPTS_DDL);
     await client.query(SEED);
+    await client.query(LISTS_SEED);
     await client.query(BUDGET_SEED);
     await client.query('analyze;');
   } finally {
@@ -211,12 +293,15 @@ beforeAll(async () => {
       pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 4 }),
     }),
   });
-  flows = makeFlowsRepo(db);
+  flows = makeFlowsRepo(db, { warn: (...line) => warned.push(line) });
 }, 120_000);
 
 afterAll(async () => {
   await teardownDisposablePostgres(container, () => db?.destroy());
 });
+
+/** What the repository logged. */
+const warned: unknown[][] = [];
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -515,6 +600,112 @@ describe('getIncomingMoney on real DDL: the pair figures, on one connection', ()
     expect(after).toEqual({ ...before, directPurchasesThrough: null });
     expect(after.summary.count).toBe(0);
     expect(after.summary.totalAmountRon).toBe('0');
+  });
+});
+
+// ── the day of the commitments' list ──────────────────────────────────────────
+
+describe("the day of the list a party's PNRR commitments were taken from", () => {
+  interface Receipt {
+    readonly release?: string;
+    readonly outcome?: string;
+    readonly mode?: string;
+    readonly status?: string;
+    readonly endedAt?: string;
+    readonly source?: string;
+    readonly notes?: string;
+  }
+  /** The loader's receipts, oldest first: one day after the other unless it says when it ended. */
+  const receipts = async (...list: readonly Receipt[]) => {
+    await sql`truncate etl.load_runs`.execute(db!);
+    for (const [index, one] of list.entries()) {
+      const notes =
+        one.notes ??
+        JSON.stringify({
+          ...{ outcome: one.outcome ?? 'ok', mode: one.mode ?? 'sync' },
+          ...{ release: one.release ?? RELEASE_A, plan: 'p', reason: null },
+        });
+      await sql`insert into etl.load_runs (source_id, target_table, status, finished_at, notes)
+        values (${one.source ?? 'pnrr_release_projects'}, 'flows.money_flows', ${one.status ?? 'succeeded'},
+                ${one.endedAt ?? `2026-04-${String(index + 1).padStart(2, '0')}T08:00:00Z`}, ${notes})`.execute(
+        db!
+      );
+    }
+  };
+  const ASKED: FlowReadOptions = { commitmentsDay: true };
+  const dayOf = async (cui: string) => (await single(cui, ASKED)).commitmentsAsOf;
+
+  it("is the ministry's own day of the list, from the release the last run names", async () => {
+    await receipts({ release: RELEASE_A });
+    expect(await dayOf(LISTED)).toBe('2026-03-01');
+    await receipts({ release: RELEASE_A }, { release: RELEASE_B });
+    expect(await dayOf(LISTED)).toBe('2026-03-15');
+  });
+
+  it('is the same day when the last run found nothing to write', async () => {
+    await receipts({ release: RELEASE_A }, { release: RELEASE_B, outcome: 'nothing' });
+    expect(await dayOf(LISTED)).toBe('2026-03-15');
+  });
+
+  it('stays the day of the rows while a newer list waits', async () => {
+    const later = { release: RELEASE_B };
+    await receipts(
+      { release: RELEASE_A },
+      { ...later, outcome: 'stopped', status: 'failed' },
+      { ...later, outcome: 'dry run', status: 'dry_run' },
+      { ...later, outcome: 'not switched' },
+      { ...later, status: 'running' },
+      { ...later, source: 'pnrr' },
+      { notes: 'closed by hand' },
+      { notes: '{closed by hand' }
+    );
+    expect(await dayOf(LISTED)).toBe('2026-03-01');
+  });
+
+  it('goes by the end of a run, not by its number', async () => {
+    await receipts({ release: RELEASE_B, endedAt: '2026-04-09T08:00:00Z' }, { release: RELEASE_A });
+    expect(await dayOf(LISTED)).toBe('2026-03-15');
+  });
+
+  it('is none after the way back, without a receipt, and for a release nobody knows', async () => {
+    await receipts({ release: RELEASE_A }, { release: RELEASE_A, mode: 'switch-back' });
+    expect(await dayOf(LISTED)).toBeNull();
+    await receipts();
+    expect(await dayOf(LISTED)).toBeNull();
+    await receipts({ release: 'another' });
+    expect(await dayOf(LISTED)).toBeNull();
+  });
+
+  it('is none for rows of the list before it, alone or beside new ones, and without commitments', async () => {
+    await receipts({ release: RELEASE_A, mode: 'switch' });
+    expect(await dayOf(LISTED)).toBe('2026-03-01');
+    for (const cui of [OLD_LIST, BOTH_LISTS, TWO_KINDS, EMPTY]) expect(await dayOf(cui)).toBeNull();
+  });
+
+  it('changes nothing else of the answer, and is read only when asked for', async () => {
+    await receipts({ release: RELEASE_A });
+    const without = await single(LISTED);
+    expect(without).not.toHaveProperty('commitmentsAsOf');
+    expect(await single(LISTED, ASKED)).toEqual({ ...without, commitmentsAsOf: '2026-03-01' });
+    expect(without.summary.totalAmountRon).toBe('150.00');
+  });
+
+  it('is none, with a line in the log, when it alone cannot be read: the sums stay', async () => {
+    await receipts({ release: RELEASE_A });
+    const without = await single(LISTED);
+    expect(warned).toEqual([]);
+    await sql`alter table etl.load_runs rename to load_runs_away`.execute(db!);
+    try {
+      expect(await single(LISTED, ASKED)).toEqual({ ...without, commitmentsAsOf: null });
+      expect(warned).toEqual([[{ code: '42P01' }, expect.stringContaining('commitments')]]);
+      // Not asked for, or a party without commitments: no read, so nothing fails.
+      expect(await single(LISTED)).toEqual(without);
+      expect(await dayOf(TWO_KINDS)).toBeNull();
+      expect(warned).toHaveLength(1);
+    } finally {
+      await sql`alter table etl.load_runs_away rename to load_runs`.execute(db!);
+    }
+    expect(await dayOf(LISTED)).toBe('2026-03-01');
   });
 });
 

@@ -200,7 +200,11 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         const financialFields = selectedSubfieldNames(info, 'financials');
         const composition = unwrap(
           await makeCompanyComposition(deps, args.cui, {
-            publicMoney: selected.has('publicMoney') || selected.has('directPurchaseCoverage'),
+            publicMoney:
+              selected.has('publicMoney') ||
+              selected.has('directPurchaseCoverage') ||
+              selected.has('pnrrCommitmentsAsOf'),
+            pnrrCommitmentsDay: selected.has('pnrrCommitmentsAsOf'),
             omitTopPayers: !selectedSubfieldNames(info, 'publicMoney').has('topPayers'),
             financialQualityAssessment: selected.has('financialQualityAssessment'),
             registrationDiff: selected.has('registrationDiff'),
@@ -488,6 +492,8 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
       // The same read as publicMoney, whichever of the two is selected.
       directPurchaseCoverage: (parent: object) =>
         unwrap(partsOf(parent)?.directPurchaseCoverage ?? notPrepared()),
+      pnrrCommitmentsAsOf: (parent: object) =>
+        unwrap(partsOf(parent)?.pnrrCommitmentsAsOf ?? notPrepared()),
       // Advisory quality flags — same pattern.
       financialQualityAssessment: (parent: object) =>
         unwrap(partsOf(parent)?.financialQualityAssessment ?? notPrepared()),

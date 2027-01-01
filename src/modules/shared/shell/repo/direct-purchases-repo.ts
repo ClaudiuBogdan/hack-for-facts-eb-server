@@ -239,6 +239,7 @@ export const withDirectPurchases = (
           ? ok([])
           : await buyers(cui, limit);
       return payers.map((rows) => ({
+        ...money.value,
         summary: withPurchaseYears(money.value.summary, found.years, true),
         topPayers: mergeCounterparties(money.value.topPayers, rows, rowsOf(limit)),
         directPurchasesThrough: found.through,

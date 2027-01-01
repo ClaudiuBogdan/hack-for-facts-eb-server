@@ -310,7 +310,7 @@ export const makeDisclosedReadRepos = (
   const supplierDisclosure = makeSupplierDisclosureRepo(disclosureDb, enforced, Date.now, log);
   // The purchase release is read with the same grant as the disclosure.
   const directPurchases = makeDirectPurchasesRepo(procurementDb);
-  const flows = withDirectPurchases(makeFlowsRepo(db), directPurchases, (cuis) =>
+  const flows = withDirectPurchases(makeFlowsRepo(db, log), directPurchases, (cuis) =>
     canonicalNames(db, cuis)
   );
   return {
