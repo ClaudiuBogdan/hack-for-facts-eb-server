@@ -65,9 +65,11 @@ import {
   validEntityTags,
 } from '../filters/meili-array.js';
 import { searchQueryProblem, TOO_MANY_TERMS, type SearchPolicy } from '../filters/search-policy.js';
-import { secondTries } from '../filters/second-try.js';
+import { secondTries, taxCodeOf, wholeName } from '../filters/second-try.js';
 import { maskPersonName } from '../person-name-mask.js';
+import { asksForPerson, PERSON_NAME_KEY_VERSION } from '../person-name-search.js';
 import { projectedCompanyValues } from '../projected-company-values.js';
+import { searchEntitiesByName } from '../search-entities-by-name.js';
 import {
   PALETTE_GENERATION_CONTROL_ID,
   readGenerationControl,
@@ -239,6 +241,19 @@ const toFacets = (
       .filter(([value]) => value !== PALETTE_GENERATION_CONTROL_ID)
       .map(([value, count]): SearchFacet => ({ field, value, count }))
   );
+
+/** The engine's counts by type without these hits. */
+const countsWithout = (
+  distribution: EntitiesSearchResult['facetDistribution'],
+  hits: readonly SearchHit[]
+): EntitiesSearchResult['facetDistribution'] => {
+  const byType = distribution['doc_type'];
+  if (byType === undefined || hits.length === 0) return distribution;
+  const left = Object.entries(byType)
+    .map(([type, count]) => [type, count - hits.filter((h) => h.docType === type).length] as const)
+    .filter(([, count]) => count > 0);
+  return { ...distribution, doc_type: Object.fromEntries(left) };
+};
 
 /** The internal control is never a candidate, whatever the engine returned. */
 const isPublicCandidate = (hit: Partial<SearchHit> | null): boolean =>
@@ -520,6 +535,24 @@ export const servedIdentityCuis = (hits: readonly SearchHit[]): readonly string[
     })
   );
 
+/**
+ * A name that is served masked is found in full or by its code (`asksForPerson`). Every hit of such
+ * a name is compared once more here, whatever index it comes from and whenever that was built. In an
+ * index with name keys, such an entry has its names masked, with stars: it was found by the key.
+ */
+const isUnaskedPerson =
+  (q: string, persons: ReadonlySet<string>, hasKeys: boolean) =>
+  (hit: SearchHit): boolean => {
+    const key = identityKeyOf(hit);
+    if (key.kind !== 'cui' || !persons.has(key.cui)) return false;
+    const code = taxCodeOf(q);
+    if (code !== undefined) return code !== key.cui;
+    const names = [hit.title, hit.attrs['company_name']].filter((name) => typeof name === 'string');
+    return !names.some(
+      (name) => (hasKeys && name.includes('*')) || asksForPerson(q, key.cui, name)
+    );
+  };
+
 const NO_CONTINUATION: SearchContinuation = { candidatesReturned: 0, nextOffset: null };
 
 /** An answer with no company part (no search ran, or the engine could not answer). */
@@ -549,10 +582,12 @@ interface CandidateFetch {
   readonly after: GenerationControlReading;
 }
 
+/** One search for `input.q`. In a second try that can be only the first words of `name`. */
 const searchOnce = async (
   deps: GlobalSearchDeps,
   input: GlobalSearchInput,
-  secondTry: boolean
+  secondTry: boolean,
+  name = input.q
 ): Promise<Result<GlobalSearchResult, ApiError>> => {
   const { meiliClient, meiliIndexes, logger } = deps;
   const startedAt = Date.now();
@@ -717,13 +752,14 @@ const searchOnce = async (
 
   const readControl = (): Promise<GenerationControlReading> =>
     readGenerationControl(meiliClient, index);
-  const fetchCandidates = async (): Promise<CandidateFetch> => {
-    const result = await meiliClient.searchEntities(input.q, index, {
+  const fetchCandidates = async (before: GenerationControlReading): Promise<CandidateFetch> => {
+    const result = await searchEntitiesByName(meiliClient, before, input.q, index, {
       policy: deps.searchPolicy ?? 'baseline',
       filter: buildEntitiesFilter(filterArgs),
       facets: ['doc_type'],
       limit,
       ...(offset !== undefined && { offset }),
+      name,
     });
     // Nothing to witness when the engine did not answer.
     const after: GenerationControlReading = result.isOk()
@@ -738,6 +774,7 @@ const searchOnce = async (
       registryScopeKey,
       policy: deps.searchPolicy ?? 'baseline',
       q: input.q,
+      name,
       docTypes: [...docTypes].sort(),
       county: county ?? null,
       roles: [...roles].sort(),
@@ -759,7 +796,7 @@ const searchOnce = async (
     const computation = { ran: false };
     const fetchNow = (): Promise<CandidateFetch> => {
       computation.ran = true;
-      return fetchCandidates();
+      return fetchCandidates(before);
     };
     const fetched =
       before.state === 'valid' && cache !== undefined
@@ -837,15 +874,26 @@ const searchOnce = async (
     personForms: forms.isOk() ? forms.value : new Set<string>(),
   };
 
-  const hits = candidates.flatMap((hit) => serveCandidate(hit, context) ?? []).map(maskedTextHit);
-  const facets = toFacets(answer.facetDistribution);
+  // Absent, from the counts too; while the forms cannot be read, every identity of the page.
+  const hasKeys = witness.witnessed && witness.control.nameKeyVersion === PERSON_NAME_KEY_VERSION;
+  const unasked = candidates.filter(
+    forms.isOk()
+      ? isUnaskedPerson(name, forms.value, hasKeys)
+      : (hit) => identityKeyOf(hit).kind === 'cui'
+  );
+  const hits = candidates
+    .filter((hit) => !unasked.includes(hit))
+    .flatMap((hit) => serveCandidate(hit, context) ?? [])
+    .map(maskedTextHit);
+  const facets = toFacets(countsWithout(answer.facetDistribution, unasked));
   // Continuation follows the engine's candidate page, never the visible hits:
   // a page whose candidates were all withheld can still have a next page.
-  const candidatesReturned = answer.hits.length;
-  const next = offsetClamped + candidatesReturned;
+  const candidatesReturned = candidates.length - unasked.length;
+  const next = offsetClamped + candidates.length;
+  const ended = unasked.length > 0 && next >= answer.estimatedTotalHits;
   const continuation: SearchContinuation = {
     candidatesReturned,
-    nextOffset: candidatesReturned === limit && next <= OFFSET_MAX ? next : null,
+    nextOffset: candidates.length === limit && next <= OFFSET_MAX && !ended ? next : null,
   };
   logSearch('meili', hits.length, facets.length, true, {
     contribution: context.state,
@@ -859,7 +907,7 @@ const searchOnce = async (
     engine: 'meili',
     degraded: false,
     facets,
-    estimatedTotalHits: answer.estimatedTotalHits,
+    estimatedTotalHits: answer.estimatedTotalHits - unasked.length,
     generation: witness.witnessed
       ? {
           generationId: witness.control.generationId,
@@ -891,11 +939,9 @@ export const makeGlobalSearch = async (
   if (!foundNothing(typed)) return typed;
   let last = typed;
   for (const searchedFor of secondTries(input.q)) {
-    last = (await searchOnce(deps, { ...input, q: searchedFor }, true)).map((result) => ({
-      ...result,
-      query: input.q,
-      searchedFor,
-    }));
+    last = (await searchOnce(deps, { ...input, q: searchedFor }, true, wholeName(input.q))).map(
+      (result) => ({ ...result, query: input.q, searchedFor })
+    );
     if (!foundNothing(last)) return last;
   }
   // Nothing in any form: the answer to the text as typed, or, where that was refused, to its first words.

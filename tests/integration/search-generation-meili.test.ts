@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeCompaniesRepo } from '@/modules/companies/shell/repo/companies-repo.js';
 import { buildEntitiesFilter } from '@/modules/shared/core/filters/meili-array.js';
 import { projectedCompanyValues } from '@/modules/shared/core/projected-company-values.js';
+import { searchEntitiesByName } from '@/modules/shared/core/search-entities-by-name.js';
 import { readGenerationControl } from '@/modules/shared/core/search-generation.js';
 import { SEARCH_ENTITY_DOC_TYPES } from '@/modules/shared/core/types.js';
 import { makeMeiliClient } from '@/modules/shared/shell/clients/meili-client.js';
@@ -95,7 +96,7 @@ describe('outbound Meili privacy', () => {
         if (url === origin + '/health') return Response.json({ status: 'available' });
         const body = (await new Request(url, init).json()) as Record<string, unknown>;
         requests.push({ url, body });
-        if (body['q'] === '')
+        if (typeof body['filter'] === 'string')
           return Response.json(
             { hits: [fixture.control] },
             { status: scenario === 'marker error' ? 403 : 200 }
@@ -119,7 +120,7 @@ describe('outbound Meili privacy', () => {
       let markers = 0;
       for (const { url, body } of requests) {
         expect(url).toBe(origin + '/indexes/entities/search');
-        if (body['q'] === '') {
+        if (typeof body['filter'] === 'string') {
           expect(body).toStrictEqual({
             q: '',
             filter: 'doc_type = "palette_generation_control" AND privacy_class = "internal"',
@@ -130,11 +131,14 @@ describe('outbound Meili privacy', () => {
         } else {
           expect(Array.isArray(body['filter'])).toBe(true);
           expect(body['filter']).toContain('privacy_class = "public"');
-          queries.push(String(body['q']));
+          // Beside each text, the same question by the name key.
+          if (body['q'] !== '') queries.push(String(body['q']));
         }
       }
-      expect(queries).toEqual(['demo', 'demo', 'demo', 'municipiul']);
-      expect(markers).toBe(scenario === 'search error' || scenario === 'unsafe page' ? 3 : 6);
+      // The key is asked first; without its answer the text is not asked.
+      const refused = scenario === 'search error' || scenario === 'unsafe page';
+      expect(queries).toEqual([...(refused ? [] : ['demo', 'demo', 'demo']), 'municipiul']);
+      expect(markers).toBe(refused ? 3 : 6);
       if (scenario === 'unsafe page') {
         const safe = {
           degraded: true,
@@ -286,6 +290,23 @@ describe.skipIf(host === undefined || host === '')(
           cuis: [],
           attrs: { cuis: ['7'] },
         });
+        // An entry whose name is served masked: by the whole name or by the code, by nothing else.
+        const reading = await readGenerationControl(client, 'entities');
+        const byName = async (q: string) =>
+          (
+            await searchEntitiesByName(client, reading, q, 'entities', {
+              filter: buildEntitiesFilter({}),
+              facets: ['doc_type'],
+              limit: 50,
+            })
+          )._unsafeUnwrap();
+        for (const q of ['Qarbin Testescu', 'testescu qarbin pfa', '55'])
+          expect(
+            (await byName(q)).hits.map((hit) => hit.docKey),
+            q
+          ).toEqual(['55']);
+        for (const q of ['testescu', 'testescu qarbi', 'testescu qarbin ana', 'pfa', 'q'])
+          expect(await byName(q), q).toMatchObject({ hits: [], estimatedTotalHits: 0 });
         const companies = page.hits.filter((hit) => hit.roles?.includes('company') === true);
         expect(companies).toHaveLength(control.company_count);
         for (const hit of companies) {

@@ -883,6 +883,17 @@ masked on every surface** — GraphQL, REST, MCP and search hits.
   the code, never by the name. Procurement's views have the same mask in the
   database (`procurement_v3.mask_person_name`); both are tested with one list
   (`tests/fixtures/person-name-mask/cases.json`).
+- **Search by name** (`shared/core/person-name-search.ts`): a name that is served
+  masked is found by the whole name or by the tax code. The whole name: every word
+  that the mask hides, and no other, in any order, with or without accents and
+  hyphens; words that the mask leaves whole need not be typed. Without it the
+  entry is absent, from the matches and from their count. `maskedIdentityRepo`
+  and the companies' name search ask `asksForPerson`. The entities index holds a
+  key for these names (`name_key`, `personNameKey`): `searchEntitiesByName` asks
+  for the key beside the text, as soon as the index's control names the version of
+  its keys. Global search compares every hit of such a name once more, whatever
+  index it comes from. The index builder has the same function, tested with the same list
+  (`tests/fixtures/person-name-search/name-key.json`).
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then

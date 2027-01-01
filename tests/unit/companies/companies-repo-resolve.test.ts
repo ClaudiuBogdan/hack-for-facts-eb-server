@@ -86,7 +86,11 @@ const FALLBACK_ROW = {
 
 /** Spine validation, qualified edition names and the capped fallback, by statement. */
 const scriptedDb = (
-  opts: { fallback?: readonly unknown[]; profile?: Record<string, unknown> } = {}
+  opts: {
+    fallback?: readonly unknown[];
+    profile?: Record<string, unknown>;
+    validation?: Record<string, unknown> | readonly Record<string, unknown>[];
+  } = {}
 ) => {
   const statements: string[] = [];
   const parameters: (readonly unknown[])[] = [];
@@ -99,7 +103,8 @@ const scriptedDb = (
           if (sql.includes('onrc_published_profiles')) {
             return [{ cui: '2816464', name: 'DEDEMAN S.R.L.', ...opts.profile }];
           }
-          if (sql.includes('"core"."organizations"')) return [VALIDATION_ROW];
+          if (sql.includes('"core"."organizations"'))
+            return [opts.validation ?? VALIDATION_ROW].flat();
           return [];
         }),
       createIntrospector: (d) => new PostgresIntrospector(d),
@@ -211,7 +216,8 @@ describe('resolveByName over a witnessed palette generation', () => {
         naturalPersonCodes: async () => ok(new Set(inMask ? ['2816464'] : [])),
       });
       const meili = meiliWith([indexHit()], [CONTROL_7]);
-      const result = await repo.resolveByName('synthetic', 2, meili.client, PUBLISHED_SCOPE);
+      // By its code: a name that is served masked is not found by a part of it.
+      const result = await repo.resolveByName('2816464', 2, meili.client, PUBLISHED_SCOPE);
       const hit = result._unsafeUnwrap().hits[0];
       expect(hit).toBeDefined();
       expect(hit?.registryCounty).toBe(expected);
@@ -225,6 +231,49 @@ describe('resolveByName over a witnessed palette generation', () => {
       expect(statements).toHaveLength(2);
     }
   );
+  it.each(['the index', 'the table'])(
+    'finds a name that is served masked in full or by its code only, from %s',
+    async (from) => {
+      const row = {
+        ...FALLBACK_ROW,
+        name: 'TESTESCU QARBIN PFA',
+        normalized_name: 'testescu qarbin',
+      };
+      const { db } = scriptedDb({ fallback: [row], validation: row });
+      const repo = makeCompaniesRepo(db, {
+        naturalPersonCodes: async () => ok(new Set([row.cui])),
+      });
+      const meili = meiliWith(from === 'the index' ? [indexHit()] : [], [CONTROL_7]);
+      const found = async (q: string) =>
+        (await repo.resolveByName(q, 8, meili.client, PUBLISHED_SCOPE))
+          ._unsafeUnwrap()
+          .hits.map((hit) => hit.cui);
+      for (const q of ['testescu qarbin', 'Qarbin Testescu PFA', row.cui])
+        expect(await found(q), q).toEqual([row.cui]);
+      for (const q of ['testescu', 'testescu qarbi', 'testescu qarbin ana'])
+        expect(await found(q), q).toEqual([]);
+    }
+  );
+  it('shows the company of a surname behind many names that are served masked', async () => {
+    const people = Array.from({ length: 45 }, (_, n) => ({
+      cui: String(9900000 + n),
+      name: `TESTESCU QARBIN${'A'.repeat(n)} PFA`,
+    }));
+    const rows = [...people, { cui: VALIDATION_ROW.cui, name: 'TESTESCU SRL' }];
+    const { db } = scriptedDb({ validation: rows });
+    const repo = makeCompaniesRepo(db, {
+      naturalPersonCodes: async () => ok(new Set(people.map((row) => row.cui))),
+    });
+    const hits = rows.map((row) => indexHit({ docKey: row.cui, cuis: [row.cui] }));
+    const found = await repo.resolveByName(
+      'testescu',
+      10,
+      meiliWith(hits, [CONTROL_7]).client,
+      PUBLISHED_SCOPE
+    );
+    expect(found._unsafeUnwrap().hits.map((hit) => hit.cui)).toEqual([VALIDATION_ROW.cui]);
+  });
+
   it('accepts the engine candidates for the pinned published scope, labelled from the edition', async () => {
     const meili = meiliWith([indexHit()], [CONTROL_7]);
     const { db, statements } = scriptedDb();
@@ -234,7 +283,7 @@ describe('resolveByName over a witnessed palette generation', () => {
     expect(meili.searchEntities).toHaveBeenCalledWith('dedeman', 'entities', {
       policy: 'baseline',
       filter: ['privacy_class = "public"', 'roles IN ["company"]'],
-      limit: 8,
+      limit: 50,
     });
     expect(meili.readGenerationControl).toHaveBeenCalledTimes(2);
     expect(meili.readGenerationControl).toHaveBeenCalledWith('entities');

@@ -247,7 +247,7 @@ const READS: readonly (readonly [string, Read, readonly (readonly [string, strin
   [
     'resolveByName',
     (db, forms) =>
-      makeCompaniesRepo(db, forms).resolveByName('testescu', 8, meiliDown, PUBLISHED_SCOPE),
+      makeCompaniesRepo(db, forms).resolveByName('testescu fictiv', 8, meiliDown, PUBLISHED_SCOPE),
     [[STORED, MASKED]],
   ],
   [

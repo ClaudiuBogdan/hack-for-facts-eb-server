@@ -5,7 +5,7 @@
  * written by hand.
  */
 import { err, ok, type Result } from 'neverthrow';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { serviceUnavailable, type ApiError } from '@/modules/shared/core/errors.js';
 import {
@@ -221,30 +221,47 @@ describe('the identity repository every caller gets', () => {
     expect(f.asked).toEqual([[PERSON, COMPANY]]);
   });
 
-  it('masks the hits of a name search and what a resolve returns', async () => {
+  describe('a search by name', () => {
+    const match = (cui: Cui, name: string) => ({
+      orgId: cui,
+      cui,
+      name,
+      normalizedName: name.toLowerCase(),
+      countyName: null,
+      kind: 'company' as const,
+    });
+    const found = [match(PERSON, PERSON_NAME), match(COMPANY, 'TESTESCU SRL')];
+    const searched = vi.fn<IdentityRepo['searchByName']>(async (_q, limit) =>
+      ok(found.slice(0, limit))
+    );
     const repo = maskedIdentityRepo(
       identity({
-        searchByName: async () =>
-          ok([
-            {
-              orgId: '7',
-              cui: PERSON,
-              name: PERSON_NAME,
-              normalizedName: 'testescu fictiv pfa',
-              countyName: null,
-              kind: 'company',
-            },
-          ]),
-        resolve: async () => ok({ org: org(PERSON, PERSON_NAME), confidence: 0.9 }),
+        searchByName: searched,
+        findByCui: async (cui) => ok(cui === PERSON ? org(PERSON, PERSON_NAME) : null),
+        findByOrgId: async (orgId) =>
+          ok(org(orgId, orgId === PERSON ? PERSON_NAME : 'TESTESCU SRL', { orgId })),
       }),
       forms().repo
     );
-    expect((await repo.searchByName('testescu', 5))._unsafeUnwrap()).toMatchObject([
-      { cui: PERSON, name: PERSON_MASKED, normalizedName: 't*** f*** pfa' },
-    ]);
-    expect((await repo.resolve('testescu fictiv'))._unsafeUnwrap()).toMatchObject({
-      org: { name: PERSON_MASKED },
-      confidence: 0.9,
+    const names = async (q: string, limit = 5) =>
+      (await repo.searchByName(q, limit))._unsafeUnwrap().map((row) => row.name);
+
+    it('finds a masked name in full, in any order, and serves it masked', async () => {
+      expect(await names('testescu fictiv')).toEqual([PERSON_MASKED, 'TESTESCU SRL']);
+      expect(await names('Fictiv Testescu PFA')).toEqual([PERSON_MASKED, 'TESTESCU SRL']);
+    });
+
+    it('takes it as absent otherwise, before the matches are cut', async () => {
+      for (const q of ['testescu', 'testescu f', 'testescu ficti', 'testescu fictiv ana'])
+        expect(await names(q), q).toEqual(['TESTESCU SRL']);
+      expect(await names('testescu', 1)).toEqual(['TESTESCU SRL']);
+    });
+
+    it('resolves a name by the same rule, and a tax code as before', async () => {
+      expect((await repo.resolve('testescu fictiv'))._unsafeUnwrap()?.org.name).toBe(PERSON_MASKED);
+      expect((await repo.resolve('testescu'))._unsafeUnwrap()?.org.name).toBe('TESTESCU SRL');
+      expect((await repo.resolve(`RO${PERSON}`))._unsafeUnwrap()?.org.name).toBe(PERSON_MASKED);
+      expect((await repo.resolve(PERSON.slice(0, -1)))._unsafeUnwrap()).toBeNull();
     });
   });
 
