@@ -77,7 +77,14 @@ export const search = async (
       : words.length === 0
         ? sql`starts_with(d.code, ${codeText})`
         : everyWord;
-  const preferred = phrase === 'pensii' ? 'SPR_EXP_PENS' : phrase === 'taxe' ? 'GOV_10A_TAXAG' : '';
+  const preferred =
+    phrase === 'pensii'
+      ? 'SPR_EXP_PENS'
+      : phrase === 'taxe'
+        ? 'GOV_10A_TAXAG'
+        : phrase === 'somaj'
+          ? 'UNE_RT_A'
+          : '';
   const { rows } = await sql<HitRow>`
     select d.code, d.title, d.source_url, d.updated, ${servedMetadata} as metadata,
            ${release.kind === 'full'}::boolean and exists (
