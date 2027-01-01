@@ -110,7 +110,7 @@
     "resend": "^6.18.1",
     "svix": "^1.99.1",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.1",

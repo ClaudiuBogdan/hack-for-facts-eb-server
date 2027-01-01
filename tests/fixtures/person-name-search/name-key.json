@@ -1,0 +1,157 @@
+[
+  {
+    "name": "TESTESCU QARBIN",
+    "masked": "T*** Q***",
+    "words": ["qarbin", "testescu"]
+  },
+  {
+    "name": "Qarbin Testescu",
+    "masked": "Q*** T***",
+    "words": ["qarbin", "testescu"],
+    "why": "word order"
+  },
+  {
+    "name": "TESTESCU QARBIN PFA",
+    "masked": "T*** Q*** PFA",
+    "words": ["qarbin", "testescu"],
+    "why": "form behind"
+  },
+  {
+    "name": "PFA TESTESCU QARBIN",
+    "masked": "PFA T*** Q***",
+    "words": ["qarbin", "testescu"],
+    "why": "form before"
+  },
+  {
+    "name": "TESTESCU QARBIN PERSOANĂ FIZICĂ AUTORIZATĂ",
+    "masked": "T*** Q*** PERSOANĂ FIZICĂ AUTORIZATĂ",
+    "words": ["qarbin", "testescu"],
+    "why": "form in words"
+  },
+  {
+    "name": "ȘUȚAN ȚESTAN",
+    "masked": "Ș*** Ț***",
+    "words": ["sutan", "testan"],
+    "why": "letters with a comma"
+  },
+  {
+    "name": "ŞUŢAN ŢESTAN",
+    "masked": "Ş*** Ţ***",
+    "words": ["sutan", "testan"],
+    "why": "letters with a cedilla"
+  },
+  {
+    "name": "sutan testan",
+    "masked": "s*** t***",
+    "words": ["sutan", "testan"],
+    "why": "typed without accents"
+  },
+  {
+    "name": "TESTESCU QARBIN-ANDREI",
+    "masked": "T*** Q***",
+    "words": ["andrei", "qarbin", "testescu"],
+    "why": "hyphen"
+  },
+  {
+    "name": "Testescu Qarbin Andrei",
+    "masked": "T*** Q*** A***",
+    "words": ["andrei", "qarbin", "testescu"],
+    "why": "the same, typed without it"
+  },
+  {
+    "name": "TESTESCU Q. ANDREI",
+    "masked": "T*** Q***. A***",
+    "words": ["andrei", "testescu"],
+    "why": "an initial does not count"
+  },
+  {
+    "name": "Testescu Andrei",
+    "masked": "T*** A***",
+    "words": ["andrei", "testescu"],
+    "why": "typed without the initial"
+  },
+  {
+    "name": "QARBIN QARBIN TESTESCU",
+    "masked": "Q*** Q*** T***",
+    "words": ["qarbin", "qarbin", "testescu"],
+    "why": "a repeated word counts twice"
+  },
+  {
+    "name": "  TESTESCU   QARBIN 2  ",
+    "masked": "T*** Q***",
+    "words": ["qarbin", "testescu"],
+    "why": "spaces and a digit"
+  },
+  {
+    "name": "CABINET MEDICAL INDIVIDUAL DR. TESTESCU QARBIN",
+    "masked": "CABINET MEDICAL INDIVIDUAL DR. T*** Q***",
+    "words": ["qarbin", "testescu"],
+    "why": "practice words stay readable, so they need not be typed"
+  },
+  {
+    "name": "CABINET DE AVOCAT TESTESCU QARBIN",
+    "masked": "CABINET DE AVOCAT T*** Q***",
+    "words": ["qarbin", "testescu"],
+    "why": "avocat beside another practice word"
+  },
+  {
+    "name": "AVOCAT TESTESCU QARBIN",
+    "masked": "A*** T*** Q***",
+    "words": ["avocat", "qarbin", "testescu"],
+    "why": "alone it can be a surname: the mask hides it, so it counts"
+  },
+  {
+    "name": "D'ARBIN TESTESCU",
+    "masked": "D*** T***",
+    "words": ["arbin", "testescu"],
+    "why": "apostrophe"
+  },
+  {
+    "name": "TESTESCU QARBIN II",
+    "masked": "T*** Q*** II",
+    "words": ["qarbin", "testescu"],
+    "why": "II is a form"
+  },
+  {
+    "name": "QAB XIW PFA",
+    "masked": "Q*** X*** PFA",
+    "words": ["qab", "xiw"],
+    "why": "short words"
+  },
+  {
+    "name": "TESTESCU",
+    "masked": "T***",
+    "words": ["testescu"],
+    "why": "one word is all of the name there is"
+  },
+  {
+    "name": "CABINET MEDICAL TESTESCU",
+    "masked": "CABINET MEDICAL T***",
+    "words": ["testescu"],
+    "why": "one word beside practice words"
+  },
+  {
+    "name": "TESTESCU Q.",
+    "masked": "T*** Q***.",
+    "words": ["q", "testescu"],
+    "why": "beside one whole word the initial counts: not found by the word alone"
+  },
+  {
+    "name": "PERSOANA FIZICA AUTORIZATA",
+    "masked": null,
+    "words": null,
+    "why": "names no one"
+  },
+  {
+    "name": "QAB TE*****U PFA",
+    "masked": "Q*** T*** PFA",
+    "words": null,
+    "why": "hidden in the source already: only by the code"
+  },
+  {
+    "name": "NOTAR DE QARBIN TESTESCU",
+    "masked": "N*** DE Q*** T***",
+    "words": ["notar", "qarbin", "testescu"],
+    "why": "DE stays readable, so it need not be typed"
+  }
+]

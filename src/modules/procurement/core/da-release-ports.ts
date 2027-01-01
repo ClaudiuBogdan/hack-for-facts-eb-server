@@ -43,12 +43,14 @@ export interface DaPurchaseListQuery {
   readonly sort: DaListSort;
   readonly page: number;
   readonly pageSize: number;
+  /** False: the rows alone, uncounted. */
+  readonly withTotal?: boolean;
 }
 
 export interface DaPurchaseListRecords {
   readonly rows: readonly DaPurchaseRecord[];
-  /** Exact up to `cap`; `capped` when more rows match. */
-  readonly total: number;
+  /** Exact up to `cap`; `capped` when more rows match. Null: the query asked for no total. */
+  readonly total: number | null;
   readonly capped: boolean;
 }
 
@@ -84,9 +86,16 @@ export interface DaReleaseRepo {
    * if, after it, the release is still the one it read and, when supplier_privacy
    * was readable in it, still readable; otherwise a retryable unavailable error
    * (the release was republished, repeat the request).
+   *
+   * `serve` turns what was read into what is served, when that needs another read (the forms of
+   * the name mask): once the snapshot's connection is free again, and before the check of
+   * `settle`, which stays the last step. Its answer is the snapshot's.
    */
   snapshot<T>(
     read: (reader: DaReleaseReader) => Promise<Result<T, ApiError>>,
-    options?: { readonly settle?: boolean }
+    options?: {
+      readonly settle?: boolean;
+      readonly serve?: (read: T) => Promise<Result<T, ApiError>>;
+    }
   ): Promise<Result<T, ApiError>>;
 }

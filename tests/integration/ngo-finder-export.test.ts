@@ -6,13 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerCnpMask } from '@/app/cnp-mask.js';
 import { HIDDEN_SEARCH_WORD, makeHiddenNames } from '@/common/privacy/hidden-names.js';
 import { createTestAuthProvider } from '@/modules/auth/index.js';
+import {
+  ngoFinderFilterSpec,
+  type NgoFinderQuestion,
+  type NgoFinderRow,
+} from '@/modules/ngos/core/finder.js';
 import { makeNgoFinderExportRoutes } from '@/modules/ngos/shell/rest/finder-export-routes.js';
 import { databaseError, type FilterInput } from '@/modules/shared/index.js';
 
 import { buildAllSourcesApp } from '../fixtures/all-sources-app.js';
 
 import type { NgoFinderExportRecord } from '@/modules/ngos/core/finder-export.js';
-import type { NgoFinderQuestion, NgoFinderRow } from '@/modules/ngos/core/finder.js';
 
 const ROW: NgoFinderRow = {
   id: 'org-7',
@@ -47,6 +51,8 @@ const ROW: NgoFinderRow = {
       sourceUrl: null,
     },
   ],
+  relation: 'group_1',
+  outOfFocus: 'mutual_aid',
 };
 const URL_PATH = '/api/v1/ngos/finder/export';
 const { provider, tokens, userIds } = createTestAuthProvider();
@@ -85,6 +91,7 @@ const setup = async (
       },
       repo: {
         page: () => Promise.reject(new Error('not the list')),
+        approvedCodes: () => Promise.reject(new Error('not the check')),
         all: (question, limit) => {
           steps.push('read');
           questions.push(question);
@@ -92,7 +99,8 @@ const setup = async (
           return Promise.resolve(
             ok({
               totalCount: total,
-              rows: total > limit ? [] : [ROW],
+              outOfFocusCount: 1,
+              rows: total > limit || question.hideOutOfFocus ? [] : [ROW],
               loadedYears: [2025, 2024, 2023],
               snapshot: {
                 id: 'edition-2',
@@ -146,6 +154,7 @@ describe('the export of the NGO finder', () => {
       {
         filter: { ...filter, name: { contains: 'sansa' }, locality: { contains: 'huedin' } },
         includeNeighbours: true,
+        hideOutOfFocus: false,
       },
     ]);
     // What was typed freely is recorded only as used.
@@ -171,7 +180,7 @@ describe('the export of the NGO finder', () => {
     });
     expect(response.body.split('\r\n')).toEqual([
       expect.stringMatching(/^\uFEFFNumăr în registru,Data în registru,/u),
-      '7/A/2001,,ASOCIAȚIA EXEMPLU,Asociație,Inregistrat,da,CLUJ,Huedin,1000001,,Activă,,da,2025,1200,,,,,,,,,activă,2026-11-05',
+      '7/A/2001,,ASOCIAȚIA EXEMPLU,Asociație,Inregistrat,da,CLUJ,Huedin,1000001,,Activă,,da,2025,1200,,,,,,,,,activă,2026-11-05,ajutor reciproc',
       '',
     ]);
   });
@@ -186,6 +195,62 @@ describe('the export of the NGO finder', () => {
     expect(body.endsWith(`\r\n${table}`)).toBe(true);
     expect(records).toHaveLength(2);
     expect(records[1]).toEqual(records[0]);
+  });
+
+  it("uses the user's own list for the file, and records only that its filter was used", async () => {
+    const { send, questions, records } = await setup();
+    const filter = { relation: { in: ['group_1'] } };
+    const list = { ownList: [['1000001'], []], ownListLabels: ['membru', 'rețea'] };
+    const { body } = await send({ filter, ...list });
+    const { ownList } = list;
+    expect(questions).toEqual([
+      { filter, includeNeighbours: false, hideOutOfFocus: false, ownList },
+    ]);
+    expect(body).toContain(',Relația cu lista mea,Grup (după tip sau nume)\r\n7/A/2001,');
+    expect(body.endsWith(',membru,ajutor reciproc\r\n')).toBe(true);
+    await send(list);
+    expect(records.map((record) => record.filters)).toEqual([{ relation: true }, {}]);
+    expect(JSON.stringify(records)).not.toMatch(/1000001|membru|rețea|group/u);
+  });
+
+  it('records the value of a filter only where it has a fixed list', async () => {
+    const { send, records } = await setup();
+    const fixed = {
+      countyCode: { eq: 'B' },
+      category: { eq: 'foundation' },
+      status: { in: ['Inregistrat', 'In Lichidare', 'Radiat', 'Dizolvata'] },
+      publicUtility: { eq: false },
+      incomeTrend: { eq: 'rising' },
+      activity: { eq: 'active' },
+    };
+    const typed = {
+      name: { contains: 'exemplu' },
+      locality: { contains: 'huedin' },
+      registryNumber: { eq: '9/A/2001' },
+      cui: { eq: '9000009' },
+      income: { gte: '9000009' },
+      relation: { eq: 'none' },
+    };
+    const filter = { ...fixed, ...typed };
+    // A new filter needs its place in one of the two groups.
+    const all = ngoFinderFilterSpec.fields.map((field) => field.name);
+    expect(new Set(Object.keys(filter))).toEqual(new Set(all));
+    await send({ filter, ownList: [], ownListLabels: [] });
+    const used = Object.fromEntries(Object.keys(typed).map((field) => [field, true]));
+    expect(records.map((record) => record.filters)).toEqual([{ ...fixed, ...used }]);
+    // At the API these three are texts: a word that is not on the list is not recorded.
+    const words = { countyCode: { eq: 'Xyz' }, category: { eq: 'Xyz' } };
+    await send({ filter: { ...words, status: { in: ['Radiat', 'Xyz'] } } });
+    expect(records[1]?.filters).toEqual({ countyCode: true, category: true, status: true });
+  });
+
+  it('hides marked rows and their column when asked, and records it', async () => {
+    const { send, questions, records } = await setup();
+    const { body } = await send({ hideOutOfFocus: true });
+    expect(questions).toEqual([{ filter: {}, includeNeighbours: false, hideOutOfFocus: true }]);
+    expect(records.map(({ filters }) => filters)).toEqual([{ hideOutOfFocus: true }]);
+    expect(body.endsWith(',Starea la ANAF,La data\r\n')).toBe(true);
+    expect((await send({})).body).toContain(',Grup (după tip sau nume)\r\n7/A/2001,');
   });
 
   it('gives no file without a record', async () => {
@@ -203,7 +268,11 @@ describe('the export of the NGO finder', () => {
     const { send, questions, steps } = await setup({ hiddenName: 'Exemplescu Hadasa' });
     await send({ filter: { name: { contains: 'hadasa EXEMPLESCU' } } });
     expect(questions).toEqual([
-      { filter: { name: { contains: HIDDEN_SEARCH_WORD } }, includeNeighbours: false },
+      {
+        filter: { name: { contains: HIDDEN_SEARCH_WORD } },
+        includeNeighbours: false,
+        hideOutOfFocus: false,
+      },
     ]);
     steps.length = 0;
     const response = await send({ filter: { name: { contains: '1800101401237' } } });
@@ -245,6 +314,13 @@ describe('the export of the NGO finder', () => {
       [{ filter: { colour: { eq: 'red' } } }, 'The request is not valid.'],
       [{ filter: { activity: { eq: 'sleeping' } } }, 'The request is not valid.'],
       [{ includeNotes: 'yes' }, 'The request is not valid.'],
+      [{ ownList: [['1000001']] }, 'The request is not valid.'],
+      [{ ownListLabels: ['membru'] }, 'The request is not valid.'],
+      [{ ownList: [['1000001']], ownListLabels: ['a', 'b'] }, 'The request is not valid.'],
+      [{ ownList: [['1000001']], ownListLabels: [''] }, 'The request is not valid.'],
+      [{ ownList: [['1000001']], ownListLabels: ['x'.repeat(41)] }, 'The request is not valid.'],
+      [{ ownList: [['x']], ownListLabels: ['membru'] }, 'ownList is not valid'],
+      [{ filter: { relation: { eq: 'none' } } }, 'relation needs ownList'],
       ['[]', 'The request is not valid.'],
     ] as const) {
       const response = await send(payload);

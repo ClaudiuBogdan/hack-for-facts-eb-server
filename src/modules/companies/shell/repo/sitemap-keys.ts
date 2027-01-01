@@ -60,7 +60,12 @@ import {
 } from '@/modules/shared/index.js';
 
 import { captureRegistryScope, profileFromRow, type ProfileColumnsRow } from './registry-sql.js';
-import { displayName, isPublished, registryScopeKey } from '../../core/registry.js';
+import {
+  displayName,
+  isPublished,
+  registryScopeKey,
+  type RegistryUnavailableCause,
+} from '../../core/registry.js';
 import {
   COMPANY_FINANCIAL_METRICS,
   COMPANY_METRIC_STATUSES,
@@ -260,6 +265,8 @@ export interface CompaniesSitemapDeps {
   readonly directPurchases: Pick<DirectPurchasesPort, 'suppliersWithMoney' | 'shownSuppliers'>;
   /** Whether the page can read the IFRS views now (the module's own probe; an error fails). */
   readonly ifrsReadable: () => Promise<Result<boolean, ApiError>>;
+  /** Told why the registry is unavailable, for the server's log. */
+  readonly registryUnavailable?: (cause: RegistryUnavailableCause) => void;
 }
 
 export const makeCompaniesSitemapSources = (
@@ -270,7 +277,7 @@ export const makeCompaniesSitemapSources = (
     async listKeys(signal): Promise<Result<SitemapCandidates, ApiError>> {
       const abandoned = () => err(serviceUnavailable('the sitemap build was abandoned'));
       const isAbandoned = (): boolean => signal.aborted;
-      const scope = await captureRegistryScope(deps.db);
+      const scope = await captureRegistryScope(deps.db, deps.registryUnavailable);
       if (scope.isErr()) return err(scope.error);
       if (isAbandoned()) return abandoned();
       if (scope.value.state === 'unavailable')
@@ -301,7 +308,7 @@ export const makeCompaniesSitemapSources = (
 
       /** Whether the registry and D6 are still the ones this list is for; a read error fails. */
       const sameScope = async (db: Kysely<ProdDatabase>): Promise<Result<boolean, ApiError>> => {
-        const now = await captureRegistryScope(db);
+        const now = await captureRegistryScope(db, deps.registryUnavailable);
         if (now.isErr()) return err(now.error);
         // Unreadable is a failed read, as at the start: its reason, never a scope change.
         if (now.value.state === 'unavailable')

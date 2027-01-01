@@ -38,7 +38,6 @@ import {
   transcriptUnavailable,
   type MemberActivityKind,
   type ParliamentActLineage,
-  type ParliamentActivityCounts,
   type ParliamentBallot,
   type ParliamentBill,
   type ParliamentAgendaDetail,
@@ -175,18 +174,6 @@ export const getMember = async (
   deps: ParliamentUsecaseDeps,
   mandateKey: string
 ): Promise<Result<ParliamentMember | null, ApiError>> => deps.repo.findMember(mandateKey);
-
-/**
- * The member's five activity totals. ONE bounded round trip (see
- * `ParliamentRepo.memberActivityCounts`). Ancillary by contract: callers must
- * degrade to an explicit "unavailable" on error and MUST NOT substitute zeros —
- * a fabricated `0` is indistinguishable from a real "never spoke".
- */
-export const getMemberActivityCounts = (
-  deps: ParliamentUsecaseDeps,
-  mandateKey: string
-): Promise<Result<ParliamentActivityCounts, ApiError>> =>
-  deps.repo.memberActivityCounts(mandateKey);
 
 /**
  * A person's career totals: the bounded per-mandate counts, summed (one round trip per mandate;
@@ -616,21 +603,7 @@ export const listVotes = (
         )
       );
     }
-    // groupVote-without-bound guard: BOTH readings (bare participation, and the
-    // plurality argmax when `choice` is sent) are correlated subqueries over
-    // vote_records, which has NO index on group_name or choice — they re-read the
-    // ballots of every candidate vote (~200 per vote, 4.1M in total, measured ~0.9s
-    // unbounded vs ~47ms over a 296-vote window on prod 2026-07-28). Same rule as the
-    // q fallback: refuse, never silently run the slow scan.
-    if (fieldHasValue(f, 'groupVote') && !hasVoteBound(f)) {
-      return err(
-        invalidInput(
-          'votes groupVote filter requires a chamber, voteDate or billKey bound (no index on vote_records.group_name/choice)',
-          'groupVote'
-        )
-      );
-    }
-    // `kind` deliberately has NO bound guard: unlike groupVote it never leaves the
+    // `kind` deliberately has NO bound guard: it never leaves the
     // 20,745-row votes table — `legislative` is a bill_key column test and the other
     // buckets are title regexes over that same small table (measured 65ms for the
     // page AND the capped count together, prod 2026-07-28). Requiring a bound here
@@ -943,12 +916,12 @@ export const listParliamentSpeeches = (
  * Chamber-scope per-day vote activity (the votes-hub heatmap).
  *
  * NO `hasVoteBound` GUARD, deliberately — and getting this wrong is the trap the
- * design calls out by name. `listVotes` refuses a `q` (and a `groupVote`) with no
- * chamber/voteDate/billKey bound, because unbounded those scan title-wide or
- * re-read 4.1M ballots. This field's `year` argument IS that bound and is
- * mandatory, so reusing `hasVoteBound` verbatim — which inspects a filter that
- * `voteDate` has deliberately been removed from — would reject every q-search on
- * the chart while the list beside it answered happily.
+ * design calls out by name. `listVotes` can refuse a `q` with no
+ * chamber/voteDate/billKey bound, because unbounded it scans title-wide. This
+ * field's `year` argument IS that bound and is mandatory, so reusing
+ * `hasVoteBound` verbatim — which inspects a filter that `voteDate` has
+ * deliberately been removed from — would reject every q-search on the chart
+ * while the list beside it answered happily.
  */
 export const getParliamentVoteActivity = (
   deps: ParliamentUsecaseDeps,

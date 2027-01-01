@@ -30,21 +30,25 @@ export const alwaysServedPurchase = sql`p.source_name <> 'elicitatie_istoric_api
 export const servedPurchase = (firstDay: IsoDate): RawBuilder<unknown> =>
   sql`(${alwaysServedPurchase} or p.finalization_day >= ${sql.lit(firstDay)}::date)`;
 
+/** Whether the release has the column of the first day served, and this login may read it. */
+export const FIRST_DAY_READABLE_SQL = sql`exists (
+      select 1 from pg_attribute a
+      where a.attrelid = to_regclass(${RELEASE_NAME}) and a.attname = 'da_day_from'
+        and a.attnum > 0 and not a.attisdropped
+        and has_column_privilege(a.attrelid, a.attnum, 'SELECT'))`;
+
+/** The first day served as the release names it; only where `FIRST_DAY_READABLE_SQL` holds. */
+export const FIRST_DAY_SQL = sql`to_char(max(da_day_from), 'YYYY-MM-DD')`;
+
 /**
  * The first day served of the old portal, read anew for every answer. `DIRECT_PURCHASES_FROM` while
  * the release names none, or while this login has no right on the column.
  */
 export const firstServedDay = async (db: Kysely<ProdDatabase>): Promise<IsoDate> => {
   const access = await sql<{ readable: boolean }>`
-    select exists (
-      select 1 from pg_attribute a
-      where a.attrelid = to_regclass(${RELEASE_NAME}) and a.attname = 'da_day_from'
-        and a.attnum > 0 and not a.attisdropped
-        and has_column_privilege(a.attrelid, a.attnum, 'SELECT')) as readable`.execute(db);
+    select ${FIRST_DAY_READABLE_SQL} as readable`.execute(db);
   if (access.rows[0]?.readable !== true) return DIRECT_PURCHASES_FROM;
   const release = await sql<{ day: string | null }>`
-    select to_char(max(r.da_day_from), 'YYYY-MM-DD') as day from ${sql.table(RELEASE_NAME)} r`.execute(
-    db
-  );
+    select ${FIRST_DAY_SQL} as day from ${sql.table(RELEASE_NAME)}`.execute(db);
   return release.rows[0]?.day ?? DIRECT_PURCHASES_FROM;
 };

@@ -6,6 +6,7 @@ import { makeBudgetMcpTools } from '@/modules/budget/shell/mcp/tools.js';
 import { makeBudgetRepo } from '@/modules/budget/shell/repo/budget-repo.js';
 import { invalidInput, kernelToolInputSchema } from '@/modules/shared/index.js';
 
+import { everyCodeIsPublic } from '../../fixtures/budget-codes.js';
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 
 import type { BudgetDiscoveryRepo, BudgetRepo } from '@/modules/budget/core/ports.js';
@@ -216,7 +217,7 @@ describe('classification differences', () => {
   });
   it('carries the same effective scope into each read and each supporting link', async () => {
     const calls: CapturedQuery[] = [];
-    const repo = makeBudgetRepo(makeCapturingDb(calls));
+    const repo = makeBudgetRepo(makeCapturingDb(calls, { respond: everyCodeIsPublic }));
     const tool = make(repo);
     const request = {
       ...args,

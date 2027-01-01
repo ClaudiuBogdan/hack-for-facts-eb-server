@@ -101,6 +101,7 @@ import {
   type AnalysisStatsRead,
   type DaSupplierNamesPort,
 } from './ports.js';
+import { dataRepublished } from './republished.js';
 import { sourceNotes } from './source-capture.js';
 import {
   clearsSupplierCode,
@@ -179,12 +180,7 @@ const echoScope = async (
       key !== UNAVAILABLE_KEY
   );
   if (otherPublication || served.some((source) => source.disclosureUnread === true))
-    return err(
-      serviceUnavailable(
-        'the supplier privacy list was republished during this request; repeat the request',
-        'republished'
-      )
-    );
+    return err(dataRepublished('republished'));
   // PROC-DG0B: and only a code the names view clears. Read after D6: a publish between the two
   // moves every block's key, and the blocks re-check D6 after their reads.
   const cleared =
@@ -228,12 +224,7 @@ const echoConfirmed = async <T>(
       : await deps.supplierClearance.clearedSupplierCodes(echoed);
   if (cleared !== undefined && cleared.isOk() && echoed.every((code) => cleared.value.has(code)))
     return answer;
-  return err(
-    serviceUnavailable(
-      'the supplier names view changed during this request; repeat the request',
-      'republished'
-    )
-  );
+  return err(dataRepublished('republished'));
 };
 
 // ── result shapes ──────────────────────────────────────────────────────────────
@@ -1869,12 +1860,7 @@ const finalSupplierCheck = async (
         : await deps.supplierClearance.clearedSupplierCodes(gatedCodes);
     if (cleared.isErr()) return err(cleared.error);
     if (!gatedCodes.every((code) => cleared.value.has(code)))
-      return err(
-        serviceUnavailable(
-          'the supplier names gate changed during this request; repeat the request',
-          'republished'
-        )
-      );
+      return err(dataRepublished('republished'));
   }
   const publicCodes = [...new Set([...contract, ...gated].flatMap(shownSupplierCodes))];
   if (
@@ -1888,13 +1874,7 @@ const finalSupplierCheck = async (
   const stale =
     contract.some((block) => block.meta.disclosureKey !== key) ||
     publicCodes.some((code) => !fresh.value.has(code));
-  return stale
-    ? err(
-        serviceUnavailable(
-          'the supplier privacy list was republished during this request; repeat the request'
-        )
-      )
-    : ok(null);
+  return stale ? err(dataRepublished('supplier_list_moved')) : ok(null);
 };
 
 const analysisBreakdownRead = async (
@@ -2684,9 +2664,5 @@ export const analysisRecords = async (
   if (fresh.isErr()) return err(fresh.error);
   return fresh.value.has(withoutLeadingZeros(code))
     ? answer
-    : err(
-        serviceUnavailable(
-          'the supplier privacy list was republished during this request; repeat the request'
-        )
-      );
+    : err(dataRepublished('supplier_list_moved'));
 };

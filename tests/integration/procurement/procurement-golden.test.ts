@@ -100,13 +100,18 @@ const mcpToolNames = async (): Promise<readonly string[]> => {
 /** Narrow a value to a record (the GraphQL data shapes are dynamic but trusted). */
 const rec = (v: unknown): Record<string, unknown> => v as Record<string, unknown>;
 const arr = (v: unknown): readonly unknown[] => v as readonly unknown[];
+/** The numbers below come from the legacy reads, which are off by default. */
+const LEGACY_READS = {
+  PROCUREMENT_LEGACY_ENABLED: 'true',
+  PROCUREMENT_LEGACY_DA_LIST_ENABLED: 'true',
+};
 
 d('Procurement golden (live prod)', () => {
   beforeAll(async () => {
     if (!HAS_DB) {
       throw new Error('PROCUREMENT_LIVE_GOLDEN_REQUIRED=1 but PROD_DATABASE_URL is not configured');
     }
-    const config = loadRedesignConfig(process.env);
+    const config = loadRedesignConfig({ ...LEGACY_READS, ...process.env });
     const built = await buildRedesignApp({
       kernelConfig: config.kernel,
       procurement: config.procurement,
@@ -414,7 +419,7 @@ d('Procurement analysis golden (live prod, active generation required)', () => {
     if (!HAS_DB) {
       throw new Error('PROCUREMENT_LIVE_GOLDEN_REQUIRED=1 but PROD_DATABASE_URL is not configured');
     }
-    const config = loadRedesignConfig(process.env);
+    const config = loadRedesignConfig({ ...LEGACY_READS, ...process.env });
     const built = await buildRedesignApp({
       kernelConfig: config.kernel,
       procurement: config.procurement,

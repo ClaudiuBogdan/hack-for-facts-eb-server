@@ -114,6 +114,16 @@ const observations = (
             and branch.privacy_class is distinct from 'public'
           offset 0
         )
+        -- Any existing tax row for either code must be public.
+        and not exists (
+          select 1 from companies_v2.fiscal_status tax where tax.cui in (l.parent_cui, l.branch_cui)
+            and tax.privacy_class is distinct from 'public'
+          offset 0
+        )
+        and not exists (
+          select 1 from core.person_codes listed where listed.code in (l.parent_cui, l.branch_cui)
+          offset 0
+        )
         and not exists (
           select 1 from companies_v2.onrc_editions e
           join companies_v2.onrc_edition_profiles p on p.edition_id = e.edition_id

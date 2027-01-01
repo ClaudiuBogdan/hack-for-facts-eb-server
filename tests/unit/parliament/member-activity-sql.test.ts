@@ -49,6 +49,7 @@ describe('memberActivityCounts — one statement, mirrored predicates', () => {
     const repo = makeParliamentRepo(
       makeCapturingDb(captured, [
         {
+          mandate_key: '1:2024:7',
           votes: '1084',
           control_items: '0',
           speeches: '6252',
@@ -77,10 +78,12 @@ describe('memberActivityCounts — one statement, mirrored predicates', () => {
   it('binds every sub-count to the mandate (vote_positions is never scanned unparented)', async () => {
     const captured = await runCounts();
     const q = captured[0];
-    expect(q?.parameters).toEqual(['1:2024:7', '1:2024:7', '1:2024:7', '1:2024:7', '1:2024:7']);
+    expect(q?.parameters).toEqual([['1:2024:7']]);
     const text = flat(q?.sql ?? '');
     expect(text).toContain('from parliament.vote_positions vp');
-    expect(text).toContain('where vp.mandate_key = $1');
+    expect(text).toContain('from unnest($1::text[]) as k(mandate_key)');
+    for (const table of ['vp', 'c', 's', 'mi', 'd'])
+      expect(text).toContain(`${table}.mandate_key = k.mandate_key`);
     expect(text).toContain('"vp"."is_current" = true');
   });
 
@@ -199,7 +202,7 @@ describe('other member activity privacy — strict and count/list aligned', () =
     const captured: Captured[] = [];
     const repo = makeParliamentRepo(makeCapturingDb(captured));
 
-    const r = await repo.listMemberDeclarations('2:2024:100');
+    const r = await repo.listMemberDeclarations(['2:2024:100']);
     expect(r.isOk()).toBe(true);
     expect(captured).toHaveLength(1);
     expect(captured[0]?.sql).toContain("d.privacy_class = 'public'");

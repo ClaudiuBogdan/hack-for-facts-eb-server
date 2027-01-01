@@ -2,6 +2,7 @@ import { buildSchema, GraphQLError } from 'graphql';
 import { err, ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
+import { searchWords } from '@/modules/court-audits/core/search.js';
 import { listCourtAuditReports } from '@/modules/court-audits/core/usecases.js';
 import {
   courtAuditTypeDefs,
@@ -34,6 +35,7 @@ const ROW: PublicAuditReportRow = {
   audited_body: 'UATC Lunca',
   county: 'Valea',
   entity_cui: '1001',
+  entity_name: 'COMUNA LUNCA',
   documents: [{ role: 'main_report', url: 'https://www.curteadeconturi.ro/f/21.pdf' }],
   source_url: 'https://www.curteadeconturi.ro/rapoarte-audit/21/',
   catalogue_read_on: null,
@@ -46,18 +48,30 @@ const fake = () => {
       calls.push(request);
       const { page, pageSize } = request;
       return Promise.resolve(
-        ok({ items: [mapReport(ROW)], page, pageSize, total: 1, catalogueReadOn: '2026-06-25' })
+        ok({
+          items: [mapReport(ROW)],
+          page,
+          pageSize,
+          total: 1,
+          counts: { all: 1, financial: 0, compliance: 0, performance: 0, other: 0, followUp: 1 },
+          catalogueReadOn: '2026-06-25',
+        })
       );
     },
   };
   return { repo, calls };
 };
 
+const BAD_SEARCHES = ['', 'a', '%%', 'ș ', '№', '™', 'x'.repeat(101)].map((contains) => ({
+  filter: { q: { contains } },
+}));
+
 describe('court audits', () => {
   it('maps a row of the view, and refuses a value it does not know', () => {
     expect(mapReport(ROW)).toMatchObject({
       id: '21',
       auditType: 'compliance',
+      entityName: 'COMUNA LUNCA',
       date: '2024-02-09',
       dateKind: 'follow_up',
       documents: [{ role: 'main_report' }],
@@ -68,14 +82,43 @@ describe('court audits', () => {
     );
   });
 
-  it('checks the page and the year before it reads', async () => {
+  it('reads a question as words of a to z and digits, and keeps no other sign of it', () => {
+    expect(searchWords('Primăria  Comunei „Lunca de Jos"')).toEqual([
+      'primaria',
+      'comunei',
+      'lunca',
+      'jos',
+    ]);
+    expect(searchWords('S.C. Apă-Canal SECTORUL1')).toEqual([
+      'sc',
+      'apa',
+      'canal',
+      'sectorul',
+      '1',
+    ]);
+    expect(searchWords("100%_\\ ' or .* spital Spital")).toEqual(['100', 'or', 'spital']);
+    expect(searchWords('Școala_A.I. Cuza, Őrkő')).toEqual(['scoala', 'ai', 'cuza', 'orko']);
+    expect(searchWords('A.I.Cuza S.C.Apa')).toEqual(['ai', 'cuza', 'sc', 'apa']);
+    expect(searchWords('de la')).toEqual(['de', 'la']);
+    expect(searchWords(' %_ ')).toEqual([]);
+  });
+
+  it('checks the page, the year and the search before it reads', async () => {
     const { repo, calls } = fake();
     const list = (request: Partial<CourtAuditReportRequest>) =>
       listCourtAuditReports(repo, { filter: {}, page: 1, pageSize: 20, ...request });
-    for (const bad of [{ page: 0 }, { pageSize: 101 }, { filter: { year: { eq: 99 } } }])
+    for (const bad of [
+      { page: 0 },
+      { pageSize: 101 },
+      { filter: { year: { eq: 99 } } },
+      ...BAD_SEARCHES,
+    ])
       expect((await list(bad)).isErr()).toBe(true);
     expect(calls).toEqual([]);
     expect((await list({ filter: { year: { eq: 2024 } } })).isOk()).toBe(true);
+    expect((await list({ filter: { q: { contains: 'Iași' } } })).isOk()).toBe(true);
+    // A sign outside the basic plane counts as one.
+    expect((await list({ filter: { q: { contains: `${'x'.repeat(99)}😀` } } })).isOk()).toBe(true);
   });
 
   it('declares valid SDL and passes only real filters on', async () => {

@@ -108,6 +108,8 @@ export interface FlowListOptions {
 export interface FlowReadOptions {
   /** Incoming money only. Skip payer ranking and names when the consumer selects totals alone. */
   readonly omitTopPayers?: boolean;
+  /** Incoming money only. Read the day of the commitments' list too (`IncomingMoney.commitmentsAsOf`). */
+  readonly commitmentsDay?: boolean;
   /** Flow types left out of every count, sum and breakdown (e.g. a withheld supplier's direct acquisitions). */
   readonly excludeFlowTypes?: readonly string[];
 }

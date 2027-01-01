@@ -18,6 +18,7 @@ import {
   PostgresQueryCompiler,
   type DatabaseConnection,
 } from 'kysely';
+import { ok, type Result } from 'neverthrow';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { pnrrProjectsFilterSpec } from '@/modules/pnrr/core/filters.js';
@@ -50,15 +51,16 @@ import {
   type ProdDatabase,
 } from '@/modules/shared/index.js';
 
+import { projectOfOneRow } from '../../fixtures/pnrr-project-rows.js';
+
 import type { PnrrRepository } from '@/modules/pnrr/core/ports.js';
-import type { Result } from 'neverthrow';
 
 // ── fixtures ──────────────────────────────────────────────────────────────────
 
 const MIPE_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261115T090000Z-0a1b2c3d4e5f';
 const NEXT_RELEASE_ID = 'pnrr-release-v1:pnrr-v2-20261116T090000Z-1b2c3d4e5f6a';
 /** A release id as the answers give it: the ledger's, then the version of the answers. */
-const served = (releaseId: string): string => `${releaseId}.a6`;
+const served = (releaseId: string): string => `${releaseId}.a9`;
 const MIPE_SOURCE_AS_OF = '2026-10-15 00:00:00+00';
 const ORDS_CAPTURE_AS_OF = '2026-11-02 07:41:12.5+00';
 const OPAQUE_KEY = 'pnrr-project-v1:5b0f9c1e2d3a4b5c8d9e0f1a2b3c4d5e';
@@ -260,6 +262,8 @@ interface Script extends LedgerState {
   readonly capabilities?: readonly Record<string, unknown>[];
   /** After the first fact statement mentioning `on`, the ledger becomes `to` (an activation). */
   readonly flip?: { readonly on: string; readonly to: LedgerState };
+  /** The exchange rates of the list's year; null: they cannot be read; 'broken': the read throws. */
+  readonly rates?: null | 'broken';
 }
 
 class ScriptedDriver extends DummyDriver {
@@ -292,7 +296,10 @@ const VERIFICATION_ROW = {
   missing_progress_link_count: '0',
 };
 
+const RATES = { year: 2026, months: 11, ronPerEur: '5.2079', ronPerUsd: '4.5207' };
+
 const scriptedRepo = (script: Script) => {
+  const ratesAsked: number[] = [];
   const statements: string[] = [];
   const parameters: (readonly unknown[])[] = [];
   let ledger: LedgerState = script;
@@ -321,12 +328,20 @@ const scriptedRepo = (script: Script) => {
     if (script.county !== undefined && s.includes('from canonical_county cc'))
       return [script.county];
     if (s.includes('missing_progress_link_count')) return [VERIFICATION_ROW];
+    if (s.includes('::text as count')) return [];
+    if (s.startsWith('with "page"')) {
+      return (script.projects ?? [])
+        .filter(
+          (row) => !s.includes('p.project_key_v1 = $') || params.includes(row['project_key_v1'])
+        )
+        .map(projectOfOneRow);
+    }
+    if (s.includes(' as repeated_id ')) return [];
     if (s.includes('is_current_observation')) return [{ observations: script.snapshot ?? [] }];
     if (s.includes('api_release_project_history_v1')) {
       return (script.history ?? []).filter((row) => params.includes(row['project_key_v1']));
     }
     if (s.includes('api_release_progress_v1')) return script.releaseProgress ?? [];
-    if (s.includes('::text as count')) return [];
     if (s.includes('"pnrr"."api_projects_v1"') || s.includes('"pnrr"."api_progress_current"')) {
       return (script.projects ?? []).filter(
         (row) => !s.includes('p.project_key_v1 = $') || params.includes(row['project_key_v1'])
@@ -374,7 +389,12 @@ const scriptedRepo = (script: Script) => {
       }
     },
   });
-  return { repo: makePnrrRepo(db), statements, parameters };
+  const exchangeRates = (year: number) => {
+    ratesAsked.push(year);
+    if (script.rates === 'broken') return Promise.reject(new Error('no rates'));
+    return Promise.resolve(script.rates === undefined ? RATES : script.rates);
+  };
+  return { repo: makePnrrRepo(db, exchangeRates), statements, parameters, ratesAsked };
 };
 
 const READY_MIPE: Script = { active: MIPE_ACTIVE, lanes: MIPE_LANES };
@@ -912,14 +932,16 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     });
     expect(page.next).not.toBeNull();
 
-    const index = statements.findIndex(
-      (s) =>
-        !isLedgerStatement(s) && s.includes('from ( select p.* from "pnrr"."api_projects_v1" p')
-    );
+    const index = statements.findIndex((s) => s.startsWith('with "page"'));
     expect(statements[index]).toContain('left join "pnrr"."api_commitments" as "c" on false');
-    // The page is pinned to the release, and so is the select over it.
-    expect(statements[index]).toContain("p.record_kind = 'project_progress' and p.release_id = $1");
-    expect(parameters[index]).toEqual([MIPE_RELEASE_ID, 2, 'project_progress', MIPE_RELEASE_ID, 2]);
+    // The page, the rows added up and the select over them are pinned to the release.
+    const pinned = statements[index]?.matchAll(/p\.release_id = \$(\d+)/gu) ?? [];
+    expect([...pinned].map(([, n]) => parameters[index]?.[Number(n) - 1])).toEqual([
+      MIPE_RELEASE_ID,
+      MIPE_RELEASE_ID,
+      MIPE_RELEASE_ID,
+    ]);
+    expect(statements[index]?.match(/and p\.is_current_observation/gu)).toHaveLength(2);
     expect(legacyOrPrivateReads(statements)).toEqual([]);
 
     const resumed = await repo.listProjects(
@@ -940,9 +962,10 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     const scoped = statements
       .map((statement, i) => ({ statement, params: parameters[i] ?? [] }))
       .filter(
-        ({ statement }) => !isLedgerStatement(statement) && statement.includes('api_projects_v1')
+        ({ statement }) =>
+          !isLedgerStatement(statement) && statement.includes('api_release_project_history_v1')
       );
-    expect(scoped).toHaveLength(6);
+    expect(scoped).toHaveLength(2);
     for (const { params } of scoped) expect(params).toContain(MIPE_RELEASE_ID);
     expect(legacyOrPrivateReads(statements)).toEqual([]);
   });
@@ -1091,7 +1114,7 @@ describe('PNRR repo bound to a ready scoped MIPE release', () => {
     await repo.listProjects({}, { first: 5 });
     expect(statements.slice(warm)).toEqual([
       expect.stringContaining('serving_views_present'),
-      expect.stringContaining('from ( select p.* from "pnrr"."api_projects_v1" p'),
+      expect.stringMatching(/^with "page"/u),
       "select release_id from etl.pnrr_releases where release_state = 'active'",
     ]);
     const beforeStatus = statements.length;
@@ -1259,6 +1282,53 @@ describe('activation of a scoped release during a legacy read', () => {
     // The entity-360 contributor path, which bypasses the resolvers.
     const presence = await makePnrrContributor(transition().repo).presenceFor(CUI);
     expect(presence.isErr()).toBe(true);
+  });
+
+  const C5 = { componentCode: { eq: 'C5' } };
+  it.each([
+    ['pnrrEntities', 'listEntities', { cui: CUI }, {}],
+    ['pnrrPayments', 'listPayments', { paymentDate: '2025-01-01', paymentKey: 'k' }, C5],
+    [
+      'pnrrCommitments',
+      'listCommitments',
+      { commitmentDate: '2025-01-01', commitmentKey: 'k' },
+      C5,
+    ],
+    ['pnrrAcquisitions', 'listAcquisitions', { signedAt: '2025-01-01', acquisitionKey: 'k' }, C5],
+    ['pnrrContractors', 'listContractors', { contractorKey: 'k' }, { acquisitionKey: { eq: 'k' } }],
+  ] as const)(
+    '%s: the next page takes the cursor of an edge',
+    async (field, list, node, filter) => {
+      const page = async () => ok({ items: [node], next: 'more' });
+      const { Query } = makePnrrResolvers({
+        repo: { ...scriptedRepo(LEGACY_SCRIPT).repo, [list]: page },
+        registry: createContributorRegistry(),
+      }) as { Query: Record<string, (root: unknown, args: object) => Promise<never>> };
+      for (const assertReleaseId of [undefined, served(LEGACY_ACTIVE.release_id)]) {
+        const { pageInfo } = (await Query[field]!(null, { filter, first: 1, assertReleaseId })) as {
+          pageInfo: { endCursor: string };
+        };
+        const next = await scriptedRepo(LEGACY_SCRIPT).repo[list](filter, {
+          first: 1,
+          after: pageInfo.endCursor,
+          ...(assertReleaseId !== undefined && { releaseId: assertReleaseId }),
+        });
+        expect(next.isErr() ? next.error : 'ok').toBe('ok');
+      }
+    }
+  );
+
+  it('refuses a filter the organization answer does not follow', async () => {
+    const app = createFastify({ logger: false });
+    apps.push(app);
+    await app.register(
+      makePnrrRestRoutes({ repo: scriptedRepo({ ...LEGACY_SCRIPT, entities: [ENTITY_ROW] }).repo }),
+      { prefix: '/api/v1/pnrr' }
+    );
+    const url = `/api/v1/pnrr/organizations/${CUI}`;
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+    for (const query of ['from=2025-01-01', 'to=2025-12-31', 'componentCode=C5', 'currency=EUR'])
+      expect((await app.inject({ method: 'GET', url: `${url}?${query}` })).statusCode).toBe(400);
   });
 
   it('returns 503 over REST when the legacy release is replaced mid-request', async () => {
@@ -1476,10 +1546,14 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
   };
 
   it('serves the bound release, national program and every current observation', async () => {
-    const { repo, statements, parameters } = scriptedRepo(ready);
+    const { repo, statements, parameters, ratesAsked } = scriptedRepo(ready);
     const read = (await repo.getDashboardSnapshot(served(MIPE_RELEASE_ID)))._unsafeUnwrap();
     if (read.kind !== 'snapshot') throw new Error(`expected a snapshot, got ${read.kind}`);
-    const { release, program, observations } = read.snapshot;
+    const { release, program, exchangeRates, observations } = read.snapshot;
+
+    // The rates of the year of the source's list.
+    expect(ratesAsked).toEqual([2026]);
+    expect(exchangeRates).toEqual(RATES);
 
     expect(release).toEqual((await repo.getCurrentRelease())._unsafeUnwrap());
     expect(release).toMatchObject({
@@ -1571,7 +1645,12 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     // current observations at the projects lane's source date (no prior
     // dates), canonical or not, unbounded, no whole-row JSON, the CUI mask.
     const reads = snapshotReads(statements);
-    expect(reads).toEqual([observationStatement('$1', '$2')]);
+    // The second read finds the rows that repeat another row's money, in the same release.
+    expect(reads).toEqual([
+      observationStatement('$1', '$2'),
+      expect.stringMatching(/ as repeated_id from pnrr\.api_release_project_history_v1 p /u),
+    ]);
+    expect(parameters[statements.indexOf(reads[1] ?? '')]).toContain(MIPE_RELEASE_ID);
     expect(parameters[statements.indexOf(reads[0] ?? '')]).toEqual([
       MIPE_RELEASE_ID,
       MIPE_SOURCE_AS_OF,
@@ -1585,6 +1664,23 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
       'mipe_indicators',
     ]);
     expect(legacyOrPrivateReads(statements)).toEqual([]);
+  });
+
+  it.each([null, 'broken'] as const)('serves the snapshot without rates: %s', async (rates) => {
+    const { repo } = scriptedRepo({ ...ready, rates });
+    const read = (await repo.getDashboardSnapshot())._unsafeUnwrap();
+    if (read.kind !== 'snapshot') throw new Error(`expected a snapshot, got ${read.kind}`);
+    expect(read.snapshot.exchangeRates).toBeNull();
+    expect(read.snapshot.observations.length).toBeGreaterThan(0);
+  });
+
+  it('asks for the rates of the year of the list, not of the release', async () => {
+    const lanes = MIPE_LANES.map((lane) =>
+      lane.lane.startsWith('mipe_') ? { ...lane, as_of: '2025-12-15 00:00:00+00' } : lane
+    );
+    const { repo, ratesAsked } = scriptedRepo({ ...ready, lanes });
+    expect((await repo.getDashboardSnapshot()).isOk()).toBe(true);
+    expect(ratesAsked).toEqual([2025]);
   });
 
   it('answers over REST with one release check, no-store and the existing envelope', async () => {
@@ -1603,7 +1699,7 @@ describe('dashboard snapshot of the active scoped MIPE release', () => {
     const body = response.json();
     // The snapshot holds only JSON values, so the decoded body equals it as is.
     expect(body).toEqual({ ok: true, data: direct.snapshot });
-    expect(Object.keys(body.data)).toEqual(['release', 'program', 'observations']);
+    expect(Object.keys(body.data)).toEqual(['release', 'program', 'exchangeRates', 'observations']);
     // No ORDS payment or commitment section, nested or top level, and no
     // withheld identifier anywhere in the payload.
     expect(response.body).not.toMatch(/beneficiaryPayments|"commitments"|netRon/u);
@@ -1914,7 +2010,7 @@ describe('the version in the served release id', () => {
     `${ledgerId}.a3`,
     `${ledgerId}.a4`,
     `${ledgerId}.a5`,
-    `${served(ledgerId)}.a6`,
+    `${served(ledgerId)}.a9`,
   ];
 
   /** Every release id of an answer, at any depth. */
@@ -1927,7 +2023,7 @@ describe('the version in the served release id', () => {
   /** An answer names the one served id only, wherever the ledger's id stands in its text. */
   const expectOneId = (answer: unknown, ledgerId: string): void => {
     for (const rest of JSON.stringify(answer).split(ledgerId).slice(1))
-      expect(rest).toMatch(/^\.a6(?!\.a)/u);
+      expect(rest).toMatch(/^\.a9(?!\.a)/u);
     for (const id of releaseIds(answer)) expect(id).toBe(served(ledgerId));
   };
   const ARGS = {
@@ -1944,7 +2040,7 @@ describe('the version in the served release id', () => {
   };
   /** The statements ask for the ledger's id. */
   const expectLedgerIds = (parameters: readonly (readonly unknown[])[]): void => {
-    expect(JSON.stringify(parameters)).not.toContain('.a6');
+    expect(JSON.stringify(parameters)).not.toContain('.a9');
   };
 
   const rest = async (repo: PnrrRepository) => {

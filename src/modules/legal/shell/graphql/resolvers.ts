@@ -777,7 +777,8 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
               sourceAct: isV2(parent)
                 ? citing === null
                   ? null
-                  : actLoader.load(citing)
+                  : // Read when the question selects it.
+                    () => actLoader.load(citing)
                 : sourceAct,
             };
           }),
@@ -828,9 +829,13 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         };
       },
       timeline: async (parent: LegalAct) =>
-        parent.bridged === false ? null : unwrap(await timelineOf(parent)).entries,
+        parent.bridged === false && statedRepeal(parent) === null
+          ? null
+          : unwrap(await timelineOf(parent)).entries,
       timelineComplete: async (parent: LegalAct) =>
-        parent.bridged === false ? null : unwrap(await timelineOf(parent)).complete,
+        parent.bridged === false && statedRepeal(parent) === null
+          ? null
+          : unwrap(await timelineOf(parent)).complete,
       resolveDocument: async (parent: LegalAct, args: { documentId: string }) => {
         if (acts.resolveDocumentForAct === undefined) return null;
         return unwrap(await acts.resolveDocumentForAct(parent.actId, args.documentId));
@@ -899,7 +904,7 @@ export const makeLegalResolvers = (deps: LegalResolverDeps): Record<string, unkn
         parent.targetExternalActId === null
           ? null
           : unwrap(await getExternalAct(graph, parent.targetExternalActId)),
-      // sourceAct is provided eagerly by the incoming-edge resolver above.
+      // sourceAct is provided by the incoming-edge resolver above.
     },
 
     LegalSectionHit: {

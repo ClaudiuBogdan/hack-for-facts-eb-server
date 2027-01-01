@@ -1,13 +1,15 @@
 /**
  * PNRR — the project list against a real PostgreSQL: the pages hold the same rows in the same order
- * as the projects read one by one, and the columns are computed for the rows of the page only. The
- * relations are stand-ins with the columns the reader names; every row is invented.
+ * as the projects read one by one, and the columns are computed for the rows of the page only. A
+ * project with several rows is one project with the money of all of them. The relations are
+ * stand-ins with the columns the reader names; every row is invented.
  */
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
-import { afterAll, beforeAll, expect, it as vitestIt } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
 import { makePnrrRepo, type PnrrProject, type PnrrRepository } from '@/modules/pnrr/index.js';
+import { REPEATED_ROWS } from '@/modules/pnrr/shell/repo/project-rows.js';
 
 import { startDisposablePostgres, teardownDisposablePostgres } from './disposable-postgres.js';
 
@@ -42,16 +44,21 @@ const TEXT_COLUMNS =
   contract_beneficiary_count, payment_beneficiary_count, national_impact_project_count,
   payment_count, beneficiary_count, total_eur, total_ron, county_name, county_siruta,
   locality_name, impact_raw, timeline_month, timeline_label, status_raw, source_system, source_url,
-  release_id, record_kind, commitment_envelope_key_v1`
+  release_id, release_lane, record_kind, commitment_envelope_key_v1`
     .split(',')
     .map((column) => `${column.trim()} text`)
     .join(', ');
 
 const SETUP = `
   create schema pnrr; create schema etl;
+  create table pnrr.components (component_code text, component_name text);
+  create schema core;
+  create table core.territories (county_siruta_code text, county_name text);
+  insert into core.territories values ('0', 'Alba'), ('1', 'Arad'), ('1', 'Arad'), ('2', 'Bihor');
   create table pnrr.stored (${TEXT_COLUMNS}, snapshot_date date, total_value numeric,
     eu_value numeric, national_public_value numeric, vat_value numeric, ineligible_value numeric,
-    financial_progress numeric, physical_progress numeric, retrieved_at timestamptz);
+    financial_progress numeric, physical_progress numeric, retrieved_at timestamptz,
+    is_current_observation boolean not null default true, is_canonical boolean not null default true);
   insert into pnrr.stored (project_key_v1, project_key_version, observation_id, snapshot_id,
       snapshot_date, endpoint_name, contract_title, beneficiary_name, component_code, status_raw,
       county_siruta, total_value, impact_raw, source_system, source_url, retrieved_at, release_id,
@@ -66,7 +73,8 @@ const SETUP = `
       source_system, source_url, retrieved_at, release_id, record_kind)
     values ('other-kind', 'obs-9998', '2026-10-16', 'x', 's', 'mipe', 'u', now(), '${RELEASE}', 'other'),
       ('other-release', 'obs-9999', '2026-10-16', 'x', 's', 'mipe', 'u', now(), 'another', 'project_progress');
-  create view pnrr.api_projects_v1 as select * from pnrr.stored;
+  create view pnrr.api_projects_v1 as select * from pnrr.stored
+    where is_current_observation and is_canonical;
   create view pnrr.api_release_progress_v1 as select * from pnrr.stored;
   create view pnrr.api_release_project_history_v1 as select * from pnrr.stored;
   create table pnrr.api_commitments (commitment_key text, envelope_candidate_key_v1 text,
@@ -131,7 +139,8 @@ const walk = async (filter: FilterInput, first: number): Promise<PnrrProject[]> 
 const storedKeys = async (where: string): Promise<string[]> =>
   (
     await pool!.query<{ key: string }>(
-      `select project_key_v1 as key from pnrr.stored where record_kind = 'project_progress' and ${where}
+      `select project_key_v1 as key from pnrr.api_projects_v1
+       where record_kind = 'project_progress' and ${where}
        order by snapshot_date desc, observation_id desc`
     )
   ).rows.map(({ key }) => key);
@@ -199,4 +208,265 @@ it('computes the columns for the rows of the page only', async () => {
     expect(page.items).toHaveLength(first);
     expect(await computedRows()).toBeLessThanOrEqual(first + 1);
   }
+});
+
+/**
+ * Projects with several rows, as the source lists them: one row per measure or funding source, each
+ * with its own part of the money. 'many-1' also has a row of an earlier date and rows of another
+ * release, which are not part of the sums.
+ */
+const SEVERAL_ROWS = `
+  insert into pnrr.stored (project_key_v1, project_key_version, observation_id, snapshot_id,
+      snapshot_date, endpoint_name, item_key, commitment_business_id, contract_title,
+      beneficiary_cui, component_code, measure_raw, submeasure_raw, financing_source, status_raw,
+      county_siruta, locality_name, end_date, total_value, eu_value, national_public_value, vat_value,
+      ineligible_value, financial_progress, physical_progress, release_id, is_current_observation,
+      is_canonical, source_system, source_url, retrieved_at, record_kind)
+    select k, 'project_key_v1', o, 'snapshot', d::date, 'projects', k, 'ang-' || k, title, '9921004',
+      component, measure, sub, source, status, '901', case when is_canonical then 'Comuna Exemplu' end, ends, total, eu, national, vat, ineligible,
+      financial, physical, release, is_current, is_canonical, 'mipe', 'https://example.ro',
+      timestamptz '2026-11-01 06:00:00+00', 'project_progress'
+    from (values
+      ('many-1', 'many-1a', '2026-11-01', 'Drum', 'C4', 'I3', 'a', 'grant', 'ÎN IMPLEMENTARE', '2026-08-31',
+        100.10, 80.05, 0, 19.00, null, 0.5, 0.4, '${RELEASE}', true, false),
+      ('many-1', 'many-1b', '2026-11-01', 'Drum', 'C4', 'I5', null, 'loan', 'ÎN IMPLEMENTARE', '2026-08-31',
+        200.20, 160.00, 0, 38.00, 5.25, null, 0.9, '${RELEASE}', true, true),
+      ('many-1', 'many-1c', '2026-11-01', 'Drum', 'C4', 'I5', 'b', 'loan', 'FINALIZAT', '2026-08-31',
+        0.03, 0.02, 0, 0, null, 0.5, 0.4, '${RELEASE}', true, false),
+      ('many-1', 'many-1-old', '2026-10-01', 'Drum', 'C4', 'I9', null, 'loan', 'FINALIZAT', '2026-08-31',
+        999999, 999999, 0, 0, null, 1, 1, '${RELEASE}', false, false),
+      ('many-1', 'many-1-other', '2026-11-01', 'Drum', 'C4', 'I9', null, 'loan', 'FINALIZAT', '2026-08-31',
+        888888, 888888, 0, 0, null, 1, 1, 'another', true, false),
+      ('many-2', 'many-2a', '2026-11-01', 'Scoala', 'C4', 'I3', null, 'grant', 'ÎN IMPLEMENTARE', '2026-08-31',
+        10, 8, null, 2, null, 0.25, 0.5, '${RELEASE}', true, true),
+      ('many-2', 'many-2b', '2026-11-01', 'Scoala', 'C4', 'I3', null, 'grant', 'ÎN IMPLEMENTARE', '2026-08-31',
+        10, 8, null, 2, null, 0.25, 0.5, '${RELEASE}', true, false),
+      ('single', 'single-1', '2026-11-01', 'Pod', 'C4', 'I3', null, 'grant', 'FINALIZAT', '2026-09-30',
+        7, 6, 0, 1, 0, 1, 1, '${RELEASE}', true, true)
+    ) v(k, o, d, title, component, measure, sub, source, status, ends, total, eu, national, vat,
+      ineligible, financial, physical, release, is_current, is_canonical)`;
+
+const SEVERAL = { beneficiaryCui: { eq: '9921004' } } as const;
+const keysOf = async (filter: FilterInput): Promise<string[]> =>
+  (await walk({ ...SEVERAL, ...filter }, 2)).map(({ projectKey }) => projectKey);
+
+it('gives a project with several rows once, with the money of all its rows', async () => {
+  await pool!.query(SEVERAL_ROWS);
+  const listed = await walk(SEVERAL, 2);
+  expect(listed.map(({ projectKey }) => projectKey)).toEqual(['single', 'many-2', 'many-1']);
+  const [single, two, three] = listed;
+  expect(three).toMatchObject({
+    sourceObservationId: 'many-1b',
+    sourceRowCount: 3,
+    totalValueRon: '300.33',
+    euContributionRon: '240.07',
+    nationalPublicValueRon: '0',
+    vatRon: '57.00',
+    ineligibleValueRon: '5.25',
+  });
+  // Two equal rows are two parts, and no value in any row stays no value.
+  expect(two).toMatchObject({
+    sourceRowCount: 2,
+    totalValueRon: '20',
+    vatRon: '4',
+    nationalPublicValueRon: null,
+    ineligibleValueRon: null,
+  });
+  expect(single).toMatchObject({ sourceRowCount: 1, totalValueRon: '7', ineligibleValueRon: '0' });
+  for (const project of listed) {
+    const alone = await reader().getProject(project.projectKey);
+    expect(alone._unsafeUnwrap()).toEqual(project);
+    const byEngagement = await reader().getProject(`mipe-engagement:ang-${project.projectKey}`);
+    expect(byEngagement._unsafeUnwrap()).toEqual(project);
+  }
+});
+
+it('gives any other value only when all rows of the project agree on it', async () => {
+  const [single, two, three] = await walk(SEVERAL, 10);
+  expect(three).toMatchObject({
+    // The canonical row's, whatever the other rows say: the name mask reads both.
+    contractTitle: 'Drum',
+    localityName: 'Comuna Exemplu',
+    componentCode: 'C4',
+    endDate: '2026-08-31',
+    countySiruta: '901',
+    measureCode: null,
+    // One row with a value and one without do not agree.
+    submeasureCode: null,
+    financingSource: null,
+    status: null,
+    financialProgressRatio: null,
+    physicalProgressRatio: null,
+  });
+  expect(two).toMatchObject({
+    measureCode: 'I3',
+    financingSource: 'grant',
+    status: 'ÎN IMPLEMENTARE',
+    financialProgressRatio: 0.25,
+    physicalProgressRatio: 0.5,
+  });
+  expect(single).toMatchObject({
+    measureCode: 'I3',
+    status: 'FINALIZAT',
+    physicalProgressRatio: 1,
+  });
+});
+
+it('finds a project by any of its rows, when one row matches the whole filter', async () => {
+  expect(await keysOf({ measureCode: { eq: 'I3' } })).toEqual(['single', 'many-2', 'many-1']);
+  expect(await keysOf({ measureCode: { eq: 'I5' } })).toEqual(['many-1']);
+  expect(await keysOf({ status: { eq: 'FINALIZAT' } })).toEqual(['single', 'many-1']);
+  // Its finished row is of I5, not of I3.
+  expect(await keysOf({ measureCode: { eq: 'I3' }, status: { eq: 'FINALIZAT' } })).toEqual([
+    'single',
+  ]);
+  // Only a row of an earlier date and a row of another release have I9.
+  expect(await keysOf({ measureCode: { eq: 'I9' } })).toEqual([]);
+  // The filter chooses the project, not the rows that are added up.
+  const [found] = await walk({ ...SEVERAL, measureCode: { eq: 'I5' } }, 1);
+  expect(found?.totalValueRon).toBe('300.33');
+});
+
+it('counts projects, each under every value that one of its rows has', async () => {
+  const facets = (await reader().getProjectFacets(SEVERAL))._unsafeUnwrap();
+  const counts = (values: readonly { value: string; count: number }[]) =>
+    values.map(({ value, count }) => [value, count]);
+  expect(facets.totalCount).toBe(3);
+  expect(counts(facets.components)).toEqual([['C4', 3]]);
+  expect(counts(facets.measures)).toEqual([
+    ['I3', 3],
+    ['I5', 1],
+  ]);
+  expect(counts(facets.statuses)).toEqual([
+    ['FINALIZAT', 2],
+    ['ÎN IMPLEMENTARE', 2],
+  ]);
+  for (const { value, count } of facets.measures) {
+    expect(await keysOf({ measureCode: { eq: value } })).toHaveLength(count);
+  }
+  const all = (await reader().getProjectFacets({}))._unsafeUnwrap();
+  expect(all.totalCount).toBe((await walk({}, 100)).length);
+});
+
+it('keeps every row of a project in its history', async () => {
+  const history = (await reader().getProjectHistory('many-1'))._unsafeUnwrap();
+  expect(
+    history.map((row) => [
+      row.sourceObservationId,
+      row.sourceRowCount,
+      row.totalValueRon,
+      row.measureCode,
+      row.physicalProgressRatio,
+    ])
+  ).toEqual([
+    ['many-1-old', 1, '999999', 'I9', 1],
+    ['many-1a', 1, '100.10', 'I3', 0.4],
+    ['many-1b', 1, '200.20', 'I5', 0.9],
+    ['many-1c', 1, '0.03', 'I5', 0.4],
+  ]);
+});
+
+it('counts among the matching rows only, like the list with that value added', async () => {
+  const filter = { ...SEVERAL, measureCode: { eq: 'I3' } } as const;
+  const { statuses } = (await reader().getProjectFacets(filter))._unsafeUnwrap();
+  // The finished row of 'many-1' is of I5.
+  expect(statuses.map(({ value, count }) => [value, count])).toEqual([
+    ['ÎN IMPLEMENTARE', 2],
+    ['FINALIZAT', 1],
+  ]);
+  for (const { value, count } of statuses) {
+    expect(await walk({ ...filter, status: { eq: value } }, 5)).toHaveLength(count);
+  }
+});
+
+describe('a row that repeats the money of another row of its project', () => {
+  const REPEATED = { beneficiaryCui: { eq: '9921005' } } as const;
+  const [{ engagement, submeasure }] = REPEATED_ROWS;
+  const project = async () => (await walk(REPEATED, 5))[0];
+  const marks = async () => {
+    const read = (await reader().getDashboardSnapshot())._unsafeUnwrap();
+    if (read.kind !== 'snapshot') throw new Error('no snapshot');
+    return read.snapshot.observations
+      .filter((row) => row.beneficiaryCui === '9921005')
+      .map((row) => [row.sourceObservationId, row.repeatsObservationId ?? null]);
+  };
+
+  it('is left out of the values, stays in the history and is marked in the snapshot', async () => {
+    await pool!.query(
+      `insert into pnrr.stored (project_key_v1, project_key_version, observation_id, snapshot_id,
+         snapshot_date, endpoint_name, contract_title, commitment_business_id, beneficiary_cui,
+         component_code, measure_raw, submeasure_raw, status_raw, total_value, eu_value,
+         physical_progress, release_id, is_canonical, source_system, source_url, retrieved_at,
+         record_kind)
+       select 'twice', 'project_key_v1', o, 'snapshot', date '2026-11-01', 'projects', 'Autostrada', $1,
+         '9921005', 'C4', 'I3', sub, status, total, eu, physical, '${RELEASE}', is_canonical, 'mipe',
+         'https://example.ro', timestamptz '2026-11-01 06:00:00+00', 'project_progress'
+       from (values ('twice-old', $2::text, 'ÎN IMPLEMENTARE', 700, 200, 0.1, true),
+         ('twice-new', null, 'FINALIZAT', 700.5, 500, 0.9, false))
+         v(o, sub, status, total, eu, physical, is_canonical)`,
+      [engagement, submeasure]
+    );
+    await pool!.query(`update etl.pnrr_release_lanes set as_of = '2026-11-01'`);
+    expect(await project()).toMatchObject({
+      sourceObservationId: 'twice-old',
+      sourceRowCount: 1,
+      totalValueRon: '700.5',
+      euContributionRon: '500',
+      submeasureCode: null,
+      status: 'FINALIZAT',
+      physicalProgressRatio: 0.9,
+    });
+    expect((await reader().getProject('twice'))._unsafeUnwrap()).toEqual(await project());
+    expect((await reader().getProjectHistory('twice'))._unsafeUnwrap()).toHaveLength(2);
+    // It still finds its project, which keeps its values, and the counts agree with the list.
+    const byItsStatus = { ...REPEATED, status: { eq: 'ÎN IMPLEMENTARE' } } as const;
+    expect(await walk(byItsStatus, 5)).toEqual([await project()]);
+    const facets = (await reader().getProjectFacets(byItsStatus))._unsafeUnwrap();
+    expect([facets.totalCount, facets.statuses.map(({ count }) => count)]).toEqual([1, [1]]);
+    expect(await marks()).toEqual([
+      ['twice-new', null],
+      ['twice-old', 'twice-new'],
+    ]);
+  });
+
+  it('counts again once the two totals are more than one percent apart', async () => {
+    await pool!.query(
+      `update pnrr.stored set total_value = 693.4 where observation_id = 'twice-old'`
+    );
+    expect(await project()).toMatchObject({ sourceRowCount: 2, totalValueRon: '1393.9' });
+    expect(await marks()).toEqual([
+      ['twice-new', null],
+      ['twice-old', null],
+    ]);
+  });
+});
+
+it('gives the one county that the scope asks for, else every county', async () => {
+  await pool!.query(`update pnrr.stored set release_lane = 'mipe_projects'`);
+  const counties = async (countySiruta: string | null) =>
+    (
+      await reader().listPlaces({
+        grain: 'place',
+        measure: 'amount',
+        componentCode: null,
+        beneficiaryCui: null,
+        countySiruta,
+        from: null,
+        to: null,
+        timeRole: 'snapshot_date',
+        geographyRole: 'implementation_county',
+        currency: null,
+        resolutionPolicyVersion: 'pnrr-resolution-v1',
+      })
+    )
+      ._unsafeUnwrap()
+      .map((row) => [row.countyName, row.projectObservationCount]);
+  // 300 projects, one in five for each code from 0 to 4.
+  expect(await counties(null)).toEqual([
+    ['Alba', 60],
+    ['Arad', 60],
+    ['Bihor', 60],
+  ]);
+  expect(await counties('1')).toEqual([['Arad', 60]]);
+  expect(await counties('99')).toEqual([]);
 });

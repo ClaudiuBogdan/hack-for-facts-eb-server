@@ -226,6 +226,18 @@ const assertRelease = async (
   return release.releaseId;
 };
 
+const releaseConnectionFhash = (
+  spec: CollectionFilterSpec,
+  filter: FilterInput,
+  releaseId: string | null
+): string =>
+  filterHash(
+    JSON.stringify({
+      base: fhashFor(spec, filter),
+      releaseId,
+    })
+  );
+
 /**
  * Build a Relay connection from a CursorPage. Each edge carries a cursor
  * re-encoded from that node's sort tuple, bound to the active filter fhash — so
@@ -238,12 +250,13 @@ const toConnection = <T>(
   sort: string,
   dir: 'asc' | 'desc',
   keysOf: (node: T) => readonly (string | number | null)[],
-  fhashOverride?: string
+  /** The release the caller named, as the repository's own cursors hold it. */
+  releaseId: string | null
 ): {
   edges: { node: T; cursor: string }[];
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
 } => {
-  const fhash = fhashOverride ?? fhashFor(spec, filter);
+  const fhash = releaseConnectionFhash(spec, filter, releaseId);
   const edges = page.items.map((node) => ({
     node,
     cursor: buildNextCursor({ sort, dir, fhash, lastKeys: keysOf(node) }),
@@ -286,18 +299,6 @@ const toSourceConnection = <T>(
     },
   };
 };
-
-const releaseConnectionFhash = (
-  spec: CollectionFilterSpec,
-  filter: FilterInput,
-  releaseId: string | null
-): string =>
-  filterHash(
-    JSON.stringify({
-      base: fhashFor(spec, filter),
-      releaseId,
-    })
-  );
 
 export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknown> => {
   const { repo, registry } = deps;
@@ -379,9 +380,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
             'cui',
             'asc',
             (n) => [n.cui],
-            releaseId === undefined
-              ? undefined
-              : releaseConnectionFhash(pnrrEntitiesFilterSpec, filter, releaseId)
+            releaseId ?? null
           );
         }),
       pnrrEntity: async (_r: unknown, args: { cui: string; assertReleaseId?: string }) => {
@@ -406,7 +405,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
             'payment_date',
             'desc',
             (n) => [n.paymentDate ?? '', n.paymentKey],
-            releaseConnectionFhash(pnrrPaymentsFilterSpec, filter, releaseId ?? null)
+            releaseId ?? null
           );
         }),
       pnrrPaymentAggregate: async (
@@ -438,9 +437,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
             'commitment_date',
             'desc',
             (n) => [n.commitmentDate ?? '', n.commitmentKey],
-            releaseId === undefined
-              ? undefined
-              : releaseConnectionFhash(pnrrCommitmentsFilterSpec, filter, releaseId)
+            releaseId ?? null
           );
         }),
       pnrrProjects: async (_r: unknown, args: PageArgs & { assertReleaseId?: string }) => {
@@ -450,7 +447,6 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
           await listPnrrProjects(repo, filter, pageReq(args, releaseId), releaseId)
         );
         await assertRelease(repo, releaseId);
-        const cursorFhash = releaseConnectionFhash(pnrrProjectsFilterSpec, filter, releaseId);
         return toConnection(
           page,
           pnrrProjectsFilterSpec,
@@ -458,7 +454,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
           'snapshot_date',
           'desc',
           (n) => [n.snapshotDate, n.sourceObservationId],
-          cursorFhash
+          releaseId
         );
       },
       pnrrProject: async (_r: unknown, args: { key: string; assertReleaseId?: string }) => {
@@ -554,9 +550,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
             'signed_at',
             'desc',
             (n) => [n.signedAt ?? '', n.acquisitionKey],
-            releaseId === undefined
-              ? undefined
-              : releaseConnectionFhash(pnrrAcquisitionsFilterSpec, filter, releaseId)
+            releaseId ?? null
           );
         }),
       pnrrAcquisition: async (_r: unknown, args: { key: string; assertReleaseId?: string }) =>
@@ -575,9 +569,7 @@ export const makePnrrResolvers = (deps: PnrrResolverDeps): Record<string, unknow
             'contractor_key',
             'desc',
             (n) => [n.contractorKey],
-            releaseId === undefined
-              ? undefined
-              : releaseConnectionFhash(pnrrContractorsFilterSpec, filter, releaseId)
+            releaseId ?? null
           );
         }),
       pnrrFirmContracts: async (

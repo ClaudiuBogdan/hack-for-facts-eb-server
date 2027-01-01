@@ -16,6 +16,8 @@
 import { err, ok, type Result } from 'neverthrow';
 
 import { maskPersonName } from './person-name-mask.js';
+import { asksForPerson } from './person-name-search.js';
+import { resolveOrganization } from './resolve-organization.js';
 
 import type { ApiError } from './errors.js';
 import type { FlowsRepo, IdentityRepo, NaturalPersonFormRepo } from './ports.js';
@@ -208,7 +210,7 @@ export const maskedIdentityRepo = (
     const served = await organizations(forms, [read.value]);
     return served.map((rows) => rows[0] ?? null);
   };
-  return {
+  const repo: IdentityRepo = {
     findByCui: async (cui) => one(await inner.findByCui(cui)),
     findByOrgId: async (orgId) => one(await inner.findByOrgId(orgId)),
     findManyByCui: async (cuis) => {
@@ -225,25 +227,25 @@ export const maskedIdentityRepo = (
       );
     },
     getIdentifiers: (orgId) => inner.getIdentifiers(orgId),
+    // A masked name that the search does not name in full is absent, before the matches are cut.
     searchByName: async (q, limit) => {
-      const read = await inner.searchByName(q, limit);
+      const read = await inner.searchByName(q, Number.MAX_SAFE_INTEGER);
       if (read.isErr()) return read;
-      return withMaskedNames(
+      const served = await withMaskedNames<OrgNameMatch | null>(
         forms,
         read.value,
-        (row) => [row.cui],
-        (row, isPerson) => (isPerson(row.cui) ? servedMatch(row) : row)
+        (row) => [row?.cui],
+        (row, isPerson) => {
+          if (row === null || !isPerson(row.cui)) return row;
+          return asksForPerson(q, row.cui, row.name) ? servedMatch(row) : null;
+        }
       );
+      return served.map((rows) => rows.filter((row) => row !== null).slice(0, limit));
     },
-    resolve: async (cuiOrName) => {
-      const read = await inner.resolve(cuiOrName);
-      if (read.isErr() || read.value === null) return read;
-      const resolution = read.value;
-      const served = await organizations(forms, [resolution.org]);
-      return served.map((rows) => ({ ...resolution, org: rows[0] ?? resolution.org }));
-    },
+    resolve: (cuiOrName) => resolveOrganization(repo, cuiOrName),
     territoryForCui: (cui) => inner.territoryForCui(cui),
   };
+  return repo;
 };
 
 /** The flows repository with every party name as served, each by the party's own code. */

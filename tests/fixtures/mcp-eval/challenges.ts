@@ -55,6 +55,12 @@ export const challenges = [
     criterion: 'Reject mixed publications and restart explicitly.',
   },
   {
+    id: 'eurostat',
+    ro: 'Setul Eurostat apare în catalog cu available=false. Înseamnă că Eurostat nu are date pentru România?',
+    en: 'The Eurostat dataset is listed with available=false. Does that mean Eurostat has no data for Romania?',
+    criterion: 'Separate catalog from loaded values. Try fullPublication or sourceUrl, no zero.',
+  },
+  {
     id: 'commitments',
     ro: 'Pot aduna soldurile bugetare de la sfârșitul lunilor?',
     en: 'Can I add monthly closing budget balances?',

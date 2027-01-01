@@ -2,7 +2,7 @@
   "header": {
     "sourceCommit": "e1f1801b4090e16190ea4ac8d6b678c4cc6d3f9c",
     "generationNote": "The fixture must be generated under C collation (prod's).",
-    "sha256": "f8911e807abd2b48fd4869b1946f4d43cbe860086fcd1ba4dee7163ce13d7f5b"
+    "sha256": "0bc00813c1cdf676f74213bdc216355ff8ee4c28b6e3fb77f503dd8d523b480e"
   },
   "control": {
     "id": "palette_generation_control",
@@ -20,9 +20,10 @@
     "onrc_source_published_at": "2026-09-30",
     "onrc_interpretation_version": "onrc-edition-v1",
     "onrc_dimension_policy_version": "onrc-dimensions-v1",
-    "entity_count": 28,
-    "company_count": 5,
-    "company_value_digest": "a0a16af17d1175cc4eabd37f96e03aed610a71f353be961a7e7304e15e20ec70"
+    "entity_count": 29,
+    "company_count": 6,
+    "company_value_digest": "4678776e7f031f3b09107650a1d39daf1a3ab287cf063223356ef329ee2d4415",
+    "name_key_version": 1
   },
   "documents": [
     {
@@ -72,7 +73,7 @@
       "aliases": [],
       "doc_key": "c1",
       "doc_type": "committee",
-      "subtitle": "cdep, test",
+      "subtitle": "cdep, test, 2024",
       "is_active": true,
       "rank_boost": 7,
       "county_name": null,
@@ -91,7 +92,7 @@
       "aliases": [],
       "doc_key": "c2",
       "doc_type": "committee",
-      "subtitle": "cdep, test",
+      "subtitle": "cdep, test, 2024",
       "is_active": true,
       "rank_boost": 7,
       "county_name": null,
@@ -193,6 +194,38 @@
       "company_registry_state": null,
       "ngo_source_snapshot_id": null,
       "name_prefixes": ["dem"]
+    },
+    {
+      "id": "company_55_d41c73266fdbdc1f58c67a38a1282140",
+      "url": null,
+      "cuis": ["55"],
+      "roles": ["company"],
+      "title": "T*** Q*** PFA",
+      "is_uat": null,
+      "aliases": [],
+      "doc_key": "55",
+      "doc_type": "company",
+      "subtitle": null,
+      "is_active": null,
+      "rank_boost": 1,
+      "county_name": null,
+      "entity_tags": [],
+      "identifiers": ["55"],
+      "company_name": "T*** Q*** PFA",
+      "privacy_class": "public",
+      "company_active": null,
+      "identifier_exact": "55",
+      "company_legal_form": null,
+      "company_county_code": null,
+      "company_identifiers": [],
+      "company_name_source": "core_organization",
+      "ngo_identity_method": null,
+      "ngo_registry_number": null,
+      "ngo_registry_status": null,
+      "company_registry_state": "not_in_edition",
+      "ngo_source_snapshot_id": null,
+      "name_prefixes": [],
+      "name_key": "222f82b43a009d9e3ccc12113165dace"
     },
     {
       "id": "ins_dataset_DEMO1_214e8686659ca5512b5609f79f709a54",
@@ -356,10 +389,10 @@
       "aliases": ["Demo ONG"],
       "doc_key": "46",
       "doc_type": "ngo",
-      "subtitle": null,
+      "subtitle": "Cluj",
       "is_active": true,
       "rank_boost": 5,
-      "county_name": null,
+      "county_name": "Cluj",
       "entity_tags": ["source::rnong"],
       "identifiers": ["46", "101/A/2026", "rnong:101/A/2026"],
       "company_name": null,
@@ -450,7 +483,7 @@
       "doc_key": "53",
       "doc_type": "ngo",
       "subtitle": null,
-      "is_active": null,
+      "is_active": true,
       "rank_boost": 5,
       "county_name": null,
       "entity_tags": ["source::rnong"],
@@ -764,7 +797,8 @@
       "is_uat",
       "identifiers",
       "identifier_exact",
-      "company_registry_state"
+      "company_registry_state",
+      "name_key"
     ],
     "sortableAttributes": ["rank_boost"],
     "rankingRules": [
@@ -824,7 +858,8 @@
       "onrc_dimension_policy_version",
       "entity_count",
       "company_count",
-      "company_value_digest"
+      "company_value_digest",
+      "name_key_version"
     ],
     "synonyms": {
       "primaria": ["municipiul", "orasul", "comuna", "uat", "sectorul"],

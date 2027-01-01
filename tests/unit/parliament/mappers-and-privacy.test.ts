@@ -168,11 +168,13 @@ describe('mapVote — tally shape, printed subject/time, no attrs bag', () => {
     law_reference: null,
     source_url: 'https://www.cdep.ro/pls/steno/eVot.Nominal?idv=29892',
     tally_mismatch: true,
-    vote_subject: 'raport de respingere (a legii)',
+    vote_action: 'raport de respingere (a legii)',
+    source_title: 'PL-x 1/2022 - raport de respingere (a legii)',
     vote_datetime_text: '04.05.2022 11:29',
     resolution_status: 'resolved',
     resolution_method: 'agree',
     resolved_display_bill_key: '19860',
+    bill_served: true,
     kind: 'legislative',
   };
 
@@ -211,7 +213,12 @@ describe('mapVote — tally shape, printed subject/time, no attrs bag', () => {
 
   // 6,702 of 20,860 votes are Senate rows, whose feed publishes no time at all.
   it('leaves the printed time null for a Senate vote rather than inventing one', () => {
-    const senate = mapVote({ ...row, vote_datetime_text: null, vote_subject: null });
+    const senate = mapVote({
+      ...row,
+      vote_datetime_text: null,
+      vote_action: null,
+      source_title: null,
+    });
     expect(senate.voteDateTimeText).toBeNull();
     expect(senate.voteSubject).toBeNull();
     expect(senate.voteDate).toBe('2022-05-04'); // the date still stands on its own

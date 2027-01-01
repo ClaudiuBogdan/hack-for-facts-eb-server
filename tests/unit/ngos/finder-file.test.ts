@@ -8,6 +8,7 @@ import {
 } from '@/modules/ngos/core/finder.js';
 
 const edition = {
+  outOfFocusCount: 7,
   loadedYears: [2025, 2024, 2023],
   snapshot: {
     id: 'edition-2',
@@ -61,14 +62,18 @@ const row: NgoFinderRow = {
     asOf: kind === 'tax_registration' ? '2026-11-05' : null,
     sourceUrl: null,
   })),
+  relation: null,
+  outOfFocus: null,
 };
-const asked = { filter: {}, includeNeighbours: false };
+const PLAIN = { includeNotes: false, exportedOn: '2027-01-05' };
+const WITH_NOTES = { ...PLAIN, includeNotes: true };
+const asked = { filter: {}, includeNeighbours: false, hideOutOfFocus: false };
 const HEADER =
-  'Număr în registru,Data în registru,Denumire,Formă,Stare în registru,Utilitate publică,Județ,Localitate,CIF,Câmpuri cu valori diferite,Activitate,Motiv,Situații financiare,An 1,Venituri 1 (lei),Verificare 1,An 2,Venituri 2 (lei),Verificare 2,An 3,Venituri 3 (lei),Verificare 3,Tendința veniturilor,Starea la ANAF,La data';
-const lines = (rows: readonly NgoFinderRow[]) =>
-  ngoFinderFile({ rows, ...edition }, null).split('\r\n');
+  'Număr în registru,Data în registru,Denumire,Formă,Stare în registru,Utilitate publică,Județ,Localitate,CIF,Câmpuri cu valori diferite,Activitate,Motiv,Situații financiare,An 1,Venituri 1 (lei),Verificare 1,An 2,Venituri 2 (lei),Verificare 2,An 3,Venituri 3 (lei),Verificare 3,Tendința veniturilor,Starea la ANAF,La data,Grup (după tip sau nume)';
+const lines = (rows: readonly NgoFinderRow[], question: NgoFinderQuestion = asked) =>
+  ngoFinderFile({ rows, ...edition }, { ...question, ...PLAIN }).split('\r\n');
 const linesWithNotes = (rows: readonly NgoFinderRow[], question: NgoFinderQuestion = asked) =>
-  ngoFinderFile({ rows, ...edition }, { question, exportedOn: '2027-01-05' }).split('\r\n');
+  ngoFinderFile({ rows, ...edition }, { ...question, ...WITH_NOTES }).split('\r\n');
 
 describe('the file of the NGO finder', () => {
   it('begins with the names of its columns', () => {
@@ -106,17 +111,16 @@ describe('the file of the NGO finder', () => {
       incomeTrend: { eq: 'mixed' },
       activity: { in: ['active', 'probably_active'] },
     };
-    expect(linesWithNotes([], { filter, includeNeighbours: true })[1]).toBe(
+    expect(linesWithNotes([], { ...asked, filter, includeNeighbours: true })[1]).toBe(
       '# Filtre: denumire: Șansă 1 1; număr în registru: 1/A/2001; CIF: RO1000001; județ: CJ și județele vecine; localitate: Huedin; formă: Fundație; stare în registru: Radiat sau Dizolvata; utilitate publică: nu; venituri: de la 0 lei până la 10000 lei; tendința veniturilor: fără o direcție clară; activitate: Activă sau Probabil activă'
     );
-    const upTo = { filter: { income: { lte: '-1' } }, includeNeighbours: false };
+    const upTo = { ...asked, filter: { income: { lte: '-1' } } };
     expect(linesWithNotes([], upTo)[1]).toBe('# Filtre: venituri: până la -1 lei');
   });
 
   it('says when the register already has a newer edition', () => {
     const older = { ...edition, snapshot: { ...edition.snapshot, isCurrent: false } };
-    const notes = { question: asked, exportedOn: '2027-01-05' };
-    const text = ngoFinderFile({ rows: [], ...older }, notes).split('\r\n');
+    const text = ngoFinderFile({ rows: [], ...older }, { ...asked, ...WITH_NOTES }).split('\r\n');
     expect(text[4]).toBe(
       '# Registrul are deja un export mai nou; acest fișier încă nu îl folosește.'
     );
@@ -125,12 +129,59 @@ describe('the file of the NGO finder', () => {
 
   it('writes one line per organization, a negative income as a number', () => {
     const cells =
-      '2001-02-03,"ASOCIAȚIA ""UNU"", CLUJ",Asociație,Inregistrat,nu,CLUJ,Cluj-Napoca,1000001,,Probabil activă,,da,2025,-1200,,2024,0,de verificat,2019,,neevaluat,în scădere,activă,2026-11-05';
+      '2001-02-03,"ASOCIAȚIA ""UNU"", CLUJ",Asociație,Inregistrat,nu,CLUJ,Cluj-Napoca,1000001,,Probabil activă,,da,2025,-1200,,2024,0,de verificat,2019,,neevaluat,în scădere,activă,2026-11-05,';
     expect(lines([row, { ...row, registryNumber: '2/A/2001' }]).slice(1)).toEqual([
       `1/A/2001,${cells}`,
       `2/A/2001,${cells}`,
       '',
     ]);
+  });
+
+  it("has a column for the user's own list only with one, in the user's labels", () => {
+    const listed = (relation: NgoFinderRow['relation']) => ({ ...row, relation });
+    const rows = [listed('group_1'), listed('group_2'), listed('none')];
+    const listFile = { ...asked, ...PLAIN, ownListLabels: ['=membru, vechi', 'rețea'] };
+    const text = ngoFinderFile({ rows, ...edition }, listFile).split('\r\n');
+    const cells = (lines([row])[1] ?? '').replace(/,$/u, '');
+    expect(text).toEqual([
+      `\uFEFF${HEADER.replace(',Grup', ',Relația cu lista mea,Grup')}`,
+      `${cells},"'=membru, vechi",`,
+      `${cells},rețea,`,
+      `${cells},fără legătură,`,
+      '',
+    ]);
+    const hidden = ngoFinderFile({ rows, ...edition }, { ...listFile, hideOutOfFocus: true });
+    expect(hidden.split('\r\n').map((cell) => cell.split(',').at(-1))).toEqual([
+      'Relația cu lista mea',
+      ' vechi"',
+      'rețea',
+      'fără legătură',
+      '',
+    ]);
+    const filter = { name: { contains: 'none' }, relation: { in: ['group_1', 'group_3', 'none'] } };
+    const notes = ngoFinderFile({ rows, ...edition }, { ...listFile, ...WITH_NOTES, filter });
+    expect(notes).toContain(
+      '\r\n# Filtre: denumire: none; relația cu lista mea: membru vechi sau group 3 sau fără legătură\r\n'
+    );
+  });
+
+  it('names the group of a marked row in the last column', () => {
+    const marked = { ...row, outOfFocus: 'mutual_aid' as const };
+    expect(lines([marked])[1]).toBe(`${lines([row])[1] ?? ''}ajutor reciproc`);
+  });
+
+  it('has no column for the groups when they are hidden, and the notes say how many', () => {
+    const question = { ...asked, hideOutOfFocus: true };
+    expect(lines([row], question)).toEqual([
+      `\uFEFF${HEADER.replace(/,[^,]*$/u, '')}`,
+      lines([row])[1]?.replace(/,$/u, ''),
+      '',
+    ]);
+    const notes = linesWithNotes([row], question);
+    expect(notes).toHaveLength(linesWithNotes([row]).length + 1);
+    expect(notes[3]).toBe(
+      '# Ascunse la cerere: 7 organizații care se potrivesc filtrelor, din șase grupuri stabilite după tip sau nume.'
+    );
   });
 
   it('names a row without a published name in the words of the page', () => {
@@ -158,7 +209,7 @@ describe('the file of the NGO finder', () => {
       signals: row.signals.map((signal) => ({ ...signal, value: 'no_approved_cui', asOf: null })),
     };
     expect(lines([unclear])[1]).toBe(
-      '1/A/2001,,"\'=HYPERLINK(""x"")",Asociație,,,CLUJ,,,"starea, localitatea",Neclară,Intrările organizației din registru au stări diferite.,fără CIF legat,,,,,,,,,,,fără CIF legat,'
+      '1/A/2001,,"\'=HYPERLINK(""x"")",Asociație,,,CLUJ,,,"starea, localitatea",Neclară,Intrările organizației din registru au stări diferite.,fără CIF legat,,,,,,,,,,,fără CIF legat,,'
     );
   });
 
@@ -169,6 +220,7 @@ describe('the file of the NGO finder', () => {
       ...NGO_FINDER_WORDS.NgoFinderTrend.map((incomeTrend) => ({ incomeTrend })),
       ...NGO_FINDER_WORDS.NgoFinderConflict.map((conflict) => ({ conflicts: [conflict] })),
       ...NGO_FINDER_WORDS.NgoFinderStatementState.map((statementState) => ({ statementState })),
+      ...NGO_FINDER_WORDS.NgoFinderOutOfFocus.map((outOfFocus) => ({ outOfFocus })),
     ].map((change) => lines([{ ...row, ...change }])[1]);
     const words = Object.values(NGO_FINDER_WORDS).flat();
     const file = texts.join();

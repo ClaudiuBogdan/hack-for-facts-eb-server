@@ -172,7 +172,7 @@ export function registerNativeExecutionSeriesCases(
     const sector = await seedSectors(db, makeInsRepo(db));
     await sql`insert into core.public_entities(cui,name,is_territorial_executive,is_uat,entity_type,territory_id) values
       ('native-pmb','PMB fixture',true,true,'native-scope',8100),
-      ('native-sector','Sector fixture',true,true,'native-scope',8101)`.execute(db);
+      ('native-sec','Sector fixture',true,true,'native-scope',8101)`.execute(db);
     try {
       expect(
         await readGroupedPopulationAnchors(db, { kind: 'entityTypes', types: ['native-scope'] })
@@ -180,7 +180,7 @@ export function registerNativeExecutionSeriesCases(
       expect(
         await readGroupedPopulationAnchors(db, {
           kind: 'entities',
-          cuis: ['native-pmb', 'native-sector'],
+          cuis: ['native-pmb', 'native-sec'],
         })
       ).toEqual([8100]);
       expect(
@@ -189,7 +189,7 @@ export function registerNativeExecutionSeriesCases(
       expect(
         await readGroupedPopulationAnchors(db, {
           kind: 'entities',
-          cuis: ['native-sector', 'missing'],
+          cuis: ['native-sec', 'missing'],
         })
       ).toBeNull();
       await sql`insert into core.public_entities(cui,name,is_territorial_executive,is_uat,entity_type) values('native-missing','Missing anchor',true,true,'native-scope')`.execute(
@@ -205,27 +205,25 @@ export function registerNativeExecutionSeriesCases(
         (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,
          main_creditor_cui,budget_sector_id,account_category,functional_code,economic_code,
          ytd_amount,monthly_amount,quarterly_amount,is_monthly,is_quarterly,is_yearly,quarter)
-        select 'native-sector-'||y,'fixture',1,y,12,'native-sector','Executie bugetara detaliata',
-          'native-sector',1,'ch','65.02.04','20.01.30',100,0,0,false,false,true,null
+        select 'native-sector-'||y,'fixture',1,y,12,'native-sec','Executie bugetara detaliata',
+          'native-sec',1,'ch','65.02.04','20.01.30',100,0,0,false,false,true,null
         from unnest(array[2023,2024,2025]) y`.execute(db);
       const run = makeNativeExecutionSeries(db, await nativeBudgetAdmission(db), sector, {
         yearly: async () => ok(null),
       });
       const filter = {
-        entity_cuis: ['native-sector'],
+        entity_cuis: ['native-sec'],
         report_period: { type: 'YEAR' as const, selection: { dates: ['2023', '2024', '2025'] } },
       };
       const own = (await run([input(filter)]))._unsafeUnwrap()[0]!;
       expect(own.missingPeriods).toEqual(['2023']);
       const parent = (
-        await run([input({ ...filter, entity_cuis: ['native-pmb', 'native-sector'] })])
+        await run([input({ ...filter, entity_cuis: ['native-pmb', 'native-sec'] })])
       )._unsafeUnwrap()[0]!;
       expect(parent.missingPeriods).toEqual(['2023', '2024', '2025']);
     } finally {
-      await sql`delete from budget.execution_line_items where entity_cui='native-sector'`.execute(
-        db
-      );
-      await sql`delete from core.public_entities where cui in ('native-pmb','native-sector','native-missing')`.execute(
+      await sql`delete from budget.execution_line_items where entity_cui='native-sec'`.execute(db);
+      await sql`delete from core.public_entities where cui in ('native-pmb','native-sec','native-missing')`.execute(
         db
       );
       await sql`delete from core.territory_population where territory_id between 8101 and 8106`.execute(

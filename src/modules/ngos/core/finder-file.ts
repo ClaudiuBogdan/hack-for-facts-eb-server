@@ -1,12 +1,13 @@
 import { CSV_UTF8_BOM, toCsvCell, toCsvRow } from '@/common/csv.js';
 
-import type {
+import {
   NGO_FINDER_WORDS,
-  NgoFinderList,
-  NgoFinderPage,
-  NgoFinderQuestion,
-  NgoFinderRow,
+  type NgoFinderList,
+  type NgoFinderPage,
+  type NgoFinderQuestion,
+  type NgoFinderRow,
 } from './finder.js';
+
 import type { FieldFilter, FilterValue } from '@/modules/shared/index.js';
 
 type Texts<K extends keyof typeof NGO_FINDER_WORDS> = Readonly<
@@ -58,13 +59,39 @@ const TAX: Readonly<Partial<Texts<'NgoFinderSignalValue'>>> = {
   no_approved_cui: 'fără CIF legat',
 };
 /** The register's forms; one that is not here stands in the file as the list gives it. */
-const CATEGORY: Readonly<Record<string, string>> = {
+export const CATEGORY: Readonly<Record<string, string>> = {
   association: 'Asociație',
   foundation: 'Fundație',
   federation: 'Federație',
   religious_association: 'Asociație religioasă',
   foreign_legal_person: 'Persoană juridică străină',
 };
+const OUT_OF_FOCUS: Texts<'NgoFinderOutOfFocus'> = {
+  religious: 'culte și asociații religioase',
+  hunting_fishing: 'vânătoare și pescuit',
+  inter_municipal: 'dezvoltare intercomunitară',
+  mutual_aid: 'ajutor reciproc',
+  breeders_growers: 'crescători și cultivatori',
+  owners_tenants: 'proprietari și chiriași',
+};
+
+const RELATIONS = NGO_FINDER_WORDS.NgoFinderRelation;
+type FileList = Omit<NgoFinderList, 'totalCount'>;
+/** The question as the visitor set it, and what the file needs beside it. */
+export interface NgoFinderFileRequest extends NgoFinderQuestion {
+  /** Lines about the question, the sources and the empty cells, above the columns' names. */
+  readonly includeNotes: boolean;
+  readonly exportedOn: string;
+  /** One label for each group of `ownList`. */
+  readonly ownListLabels?: readonly string[];
+}
+
+/** The user's label of the group; the groups go by place. */
+const relationText = (
+  relation: (typeof RELATIONS)[number],
+  labels: readonly string[] = []
+): string =>
+  relation === 'none' ? 'fără legătură' : (labels[RELATIONS.indexOf(relation)] ?? relation);
 
 const INCOME_COLUMNS = [1, 2, 3];
 const HEADER = [
@@ -146,8 +173,16 @@ const plain = (value: string | number | boolean): string =>
 /** The values of an operator; the finder's filter has no range objects. */
 const valuesOf = (value: FilterValue): readonly (string | number | boolean)[] =>
   typeof value !== 'object' ? [value] : 'length' in value ? value : [];
-const questionText = ({ filter, includeNeighbours }: NgoFinderQuestion): string => {
-  const parts = Object.entries(FILTERS).flatMap(([field, { label, words = {} }]) => {
+const questionText = ({
+  filter,
+  includeNeighbours,
+  ownListLabels,
+}: NgoFinderFileRequest): string => {
+  const groups = Object.fromEntries(
+    RELATIONS.map((relation) => [relation, plain(relationText(relation, ownListLabels))])
+  );
+  const filters = { ...FILTERS, relation: { label: 'relația cu lista mea', words: groups } };
+  const parts = Object.entries(filters).flatMap(([field, { label, words = {} }]) => {
     const operators = filter[field];
     if (operators === undefined) return [];
     const text = (operator: string): string =>
@@ -174,19 +209,18 @@ const questionText = ({ filter, includeNeighbours }: NgoFinderQuestion): string 
 export const editionDay = ({ capturedAt }: NgoFinderPage['snapshot']): string =>
   capturedAt.slice(0, 10);
 
-type FileList = Pick<NgoFinderList, 'rows' | 'loadedYears' | 'snapshot'>;
-/** What the notes repeat of the request: the question as the visitor set it, and the day. */
-export interface NgoFinderFileRequest {
-  readonly question: NgoFinderQuestion;
-  readonly exportedOn: string;
-}
 /** With them the file explains itself without the page; import programs do not expect them. */
-const notes = (list: FileList, { question, exportedOn }: NgoFinderFileRequest): string[] => {
+const notes = (list: FileList, request: NgoFinderFileRequest): string[] => {
   const years = list.loadedYears.map(String);
   return [
     '# Organizații din Registrul național ONG, listă filtrată pe transparenta.eu',
-    `# Filtre: ${questionText(question)}`,
-    `# Exportat la ${exportedOn}; organizații în fișier: ${String(list.rows.length)}`,
+    `# Filtre: ${questionText(request)}`,
+    `# Exportat la ${request.exportedOn}; organizații în fișier: ${String(list.rows.length)}`,
+    ...(request.hideOutOfFocus
+      ? [
+          `# Ascunse la cerere: ${String(list.outOfFocusCount)} organizații care se potrivesc filtrelor, din șase grupuri stabilite după tip sau nume.`,
+        ]
+      : []),
     `# Registrul național ONG (Ministerul Justiției): exportul din ${editionDay(list.snapshot)}, ${list.snapshot.sourceUrl}`,
     ...(list.snapshot.isCurrent
       ? []
@@ -200,15 +234,27 @@ const notes = (list: FileList, { question, exportedOn }: NgoFinderFileRequest): 
 };
 
 /** The whole CSV file of a filtered list, in Romanian. */
-export const ngoFinderFile = (
-  list: FileList,
-  /** Null: the first line names the columns. Else the notes stand above it. */
-  notesOn: NgoFinderFileRequest | null
-): string =>
-  CSV_UTF8_BOM +
-  [
-    ...(notesOn === null ? [] : notes(list, notesOn)),
-    toCsvRow(HEADER),
-    ...list.rows.map(line),
-    '',
-  ].join('\r\n');
+export const ngoFinderFile = (list: FileList, request: NgoFinderFileRequest): string => {
+  const { ownListLabels: labels, hideOutOfFocus } = request;
+  const row = (cells: string, relation: string, group: string): string =>
+    [
+      cells,
+      ...(labels === undefined ? [] : [toCsvCell(relation)]),
+      ...(hideOutOfFocus ? [] : [toCsvCell(group)]),
+    ].join(',');
+  return (
+    CSV_UTF8_BOM +
+    [
+      ...(request.includeNotes ? notes(list, request) : []),
+      row(toCsvRow(HEADER), 'Relația cu lista mea', 'Grup (după tip sau nume)'),
+      ...list.rows.map((item) =>
+        row(
+          line(item),
+          relationText(item.relation ?? 'none', labels),
+          item.outOfFocus === null ? '' : OUT_OF_FOCUS[item.outOfFocus]
+        )
+      ),
+      '',
+    ].join('\r\n')
+  );
+};

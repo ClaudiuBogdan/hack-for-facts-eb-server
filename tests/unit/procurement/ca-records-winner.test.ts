@@ -111,7 +111,7 @@ describe('winner-code lists: read order and refusals', () => {
       // Outside D6 and not named (masked or code only), hidden, no row, unreadable views.
       {
         disclosed: false,
-        naming: { kind: 'person_masked', name: 'Io** Po****', source: 'view' },
+        naming: { kind: 'person_masked', name: 'I*** P***', source: 'view' },
         viewNamed: false,
       },
       {

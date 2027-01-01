@@ -655,7 +655,7 @@ link evidence. Raw and serving records retain both classes.
 | ------------------------ | --------------------------------------------------------------- | ----------------------------------- |
 | `issuing_bodies`         | `JudicialIssuingBody` (complete reference list, ordered by key) | `createdAt` exact UTC text with era |
 | `decisions`              | `JudicialDecision`                                              | see below                           |
-| `decision_subject_links` | `JudicialDecisionSubjectLink` (one row per stored link)         | see below                           |
+| `decision_subject_links` | `JudicialDecisionSubjectLink` (one row per accepted link)       | see below                           |
 
 - **IDs** (`decisionId`, `linkId`) are canonical signed int8 decimal text
   (`0`, `-1`, `-9223372036854775808` … `9223372036854775807`; no `+`, `-0`,
@@ -684,8 +684,9 @@ link evidence. Raw and serving records retain both classes.
   `judicial_decisions:cursor-v1:<fhash>`.
 - **Link list** is at link grain, ordered `link_id DESC`, and requires **exactly
   one anchor**: `decisionId.eq`, or both `subjectKind.eq` and `subjectRef.eq`
-  (exact text; no CUI normalization; dangling refs are served). `validationStatus.in`
-  narrows only an anchored list. Cursor identity
+  (exact text; no CUI normalization; dangling refs are served). Only links with the
+  stored status `accepted` are served; `validationStatus.in` narrows only an anchored
+  list, so any other status answers an empty one. Cursor identity
   `judicial_decision_subject_links:cursor-v1:<fhash>`; a cursor from another
   anchor or filter is `INVALID_INPUT`.
 - **Page size** for the new lists and the case-family lists reached through REST

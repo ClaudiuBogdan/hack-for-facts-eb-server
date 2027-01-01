@@ -715,7 +715,9 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
    * Felul placements from the current PUBLISHED insights layer, pointer, layer and rows in one
    * statement, so the weak bases and the rows always come from the same layer. A layer whose
    * weak-basis list is not an array marks every placement weak (CLOSED): never OPEN on a
-   * malformed layer. No published layer, or an act it does not place, leaves the act absent.
+   * malformed layer. An act the layer does not hold, because it was loaded later, has its class in
+   * `act_class_added`, by the same rules: only rows of the layer's own rules version count. No
+   * published layer, or an act neither places, leaves the act absent.
    */
   const felulForActs = async (
     actIds: readonly string[]
@@ -730,17 +732,33 @@ export const makeLegalActsRepoV2 = (deps: MakeLegalActsRepoV2Deps): LegalActsRep
         felul_kind: string;
         weak: boolean;
       }>`
+        with layer as (
+          select l.layer_id, l.method -> 'rules' ->> 'felul' as rules,
+                 l.method -> 'values' -> 'weak_bases' as weak_bases
+            from legal_v2_analytics.current_insights_layer p
+            join legal_v2_analytics.insights_layer l
+              on l.layer_id = p.layer_id and l.published_at is not null
+           where p.singleton
+        ), placed as (
+          select i.act_id, i.felul_group, i.felul_kind, i.felul_basis
+            from layer
+            join legal_v2_analytics.insight_act i on i.layer_id = layer.layer_id
+           where i.act_id = any(${ids}::bigint[])
+          union all
+          select c.act_id, c.felul_group, c.felul_kind, c.felul_basis
+            from layer
+            join legal_v2_analytics.act_class_added c on c.rules_version = layer.rules
+           where c.act_id = any(${ids}::bigint[])
+             and not exists (select 1 from legal_v2_analytics.insight_act i
+                              where i.layer_id = layer.layer_id and i.act_id = c.act_id)
+        )
         select a.act_id::text as act_id, a.felul_group, a.felul_kind,
-               case when jsonb_typeof(l.method -> 'values' -> 'weak_bases') = 'array'
+               case when jsonb_typeof(layer.weak_bases) = 'array'
                     then a.felul_basis = any(array(
-                           select jsonb_array_elements_text(l.method -> 'values' -> 'weak_bases')))
+                           select jsonb_array_elements_text(layer.weak_bases)))
                     else true end as weak
-          from legal_v2_analytics.current_insights_layer p
-          join legal_v2_analytics.insights_layer l
-            on l.layer_id = p.layer_id and l.published_at is not null
-          join legal_v2_analytics.insight_act a on a.layer_id = l.layer_id
-         where p.singleton and a.act_id = any(${ids}::bigint[])
-           and not ${bridge.several(sql.ref('a.act_id'))}
+          from placed a cross join layer
+         where not ${bridge.several(sql.ref('a.act_id'))}
       `.execute(db);
       return ok(
         new Map(

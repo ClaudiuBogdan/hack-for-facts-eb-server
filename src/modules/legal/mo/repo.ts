@@ -214,6 +214,17 @@ export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo
     }
   };
 
+  const getIssuesByIds: MonitorulRepo['getIssuesByIds'] = async (moIssueIds) => {
+    const ids = uniqueIds(moIssueIds);
+    if (ids.length === 0) return ok([]);
+    try {
+      const rows = await selectIssues().where('i.mo_issue_id', 'in', ids).execute();
+      return ok(rows.map((row) => mapIssue(row as unknown as MoIssueRow)));
+    } catch (error) {
+      return err(databaseError('getIssuesByIds failed', error));
+    }
+  };
+
   const findIssueByCoordinates: MonitorulRepo['findIssueByCoordinates'] = async (
     partCode,
     moNumberText,
@@ -691,11 +702,15 @@ export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo
     try {
       const agg = await db
         .selectFrom('legal.mo_act_publications as p')
+        .leftJoin('legal.mo_issues as i', (join) =>
+          join.onRef('i.mo_issue_id', '=', 'p.mo_issue_id').on('i.privacy_class', '=', 'public')
+        )
         .where('p.issuer_slug', '=', issuerSlug)
         .where('p.privacy_class', '=', 'public')
         .select([
           sql<string>`count(*)`.as('cnt'),
-          sql<string | null>`max(p.act_date)::text`.as('last_date'),
+          // the day of the issue: an act is signed about two weeks before it is printed
+          sql<string | null>`max(i.issue_date)::text`.as('last_date'),
         ])
         .executeTakeFirst();
       const count = Number(agg?.cnt ?? 0);
@@ -795,6 +810,7 @@ export const makeMonitorulRepo = (db: Db, gate?: LegalBridgeGate): MonitorulRepo
 
   return {
     getIssueById,
+    getIssuesByIds,
     findIssueByCoordinates,
     listIssues,
     getIssueContents,

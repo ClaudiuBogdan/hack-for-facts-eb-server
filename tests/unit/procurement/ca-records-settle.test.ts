@@ -174,7 +174,7 @@ describe('contract-award snapshot statement timeout (PROC-JTCQ)', () => {
     release: true,
   };
 
-  /** Every statement in order, each transaction's start marked `<begin>`; `fail` throws on a statement. */
+  /** Every statement in order, each transaction's start marked `<begin>` with its access mode; `fail` throws on a statement. */
   const statements = async (
     statementTimeoutMs?: number,
     fail?: (text: string) => boolean
@@ -184,7 +184,8 @@ describe('contract-award snapshot statement timeout (PROC-JTCQ)', () => {
   }> => {
     const captured: CapturedQuery[] = [];
     const db = makeCapturingDb(captured, {
-      onBeginTransaction: () => captured.push({ sql: '<begin>', parameters: [] }),
+      onBeginTransaction: ({ accessMode }) =>
+        captured.push({ sql: `<begin> ${String(accessMode)}`, parameters: [] }),
       respond: (text) => {
         if (fail?.(text) === true)
           throw Object.assign(new Error('canceling statement due to statement timeout'), {
@@ -205,29 +206,29 @@ describe('contract-award snapshot statement timeout (PROC-JTCQ)', () => {
     return { texts: captured.map((q) => q.sql.trim().replace(/\s+/g, ' ')), result };
   };
 
-  /** Each transaction's first statements: read only, then the timeout, before any read. */
+  /** Each transaction's start, read only, and its first statement: the timeout, before any read. */
   const transactionHeads = (texts: string[]): string[][] =>
-    texts.flatMap((text, at) => (text === '<begin>' ? [texts.slice(at + 1, at + 3)] : []));
+    texts.flatMap((text, at) => (text.startsWith('<begin>') ? [texts.slice(at, at + 2)] : []));
 
   it('sets the timeout first in the snapshot and in its after-read recheck: 10 s by default', async () => {
     const { texts, result } = await statements();
     expect(result.isOk()).toBe(true);
     expect(transactionHeads(texts)).toEqual([
-      ['set transaction read only', 'set local statement_timeout = 10000'],
-      ['set transaction read only', 'set local statement_timeout = 10000'],
+      ['<begin> read only', 'set local statement_timeout = 10000'],
+      ['<begin> read only', 'set local statement_timeout = 10000'],
     ]);
     // Every statement runs inside one of the two transactions, the winner scan in the first.
-    expect(texts[0]).toBe('<begin>');
+    expect(texts[0]).toBe('<begin> read only');
     const scan = texts.findIndex((text) => text.includes('select distinct w.source_name'));
     expect(scan).toBeGreaterThan(texts.indexOf('set local statement_timeout = 10000'));
-    expect(scan).toBeLessThan(texts.lastIndexOf('<begin>'));
+    expect(scan).toBeLessThan(texts.lastIndexOf('<begin> read only'));
   });
 
   it('runs a caller’s shorter timeout in both transactions, and never a longer one', async () => {
     const short = await statements(5_000);
     expect(transactionHeads(short.texts)).toEqual([
-      ['set transaction read only', 'set local statement_timeout = 5000'],
-      ['set transaction read only', 'set local statement_timeout = 5000'],
+      ['<begin> read only', 'set local statement_timeout = 5000'],
+      ['<begin> read only', 'set local statement_timeout = 5000'],
     ]);
     const long = await statements(20_000);
     expect(transactionHeads(long.texts).map((head) => head[1])).toEqual([

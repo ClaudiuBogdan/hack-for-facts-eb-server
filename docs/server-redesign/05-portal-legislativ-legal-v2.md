@@ -1,13 +1,13 @@
 # Legislation on legal_v2 (LEGAL_SOURCE=v2)
 
-Status: built 2026-11-20 for Chronos dev, off by default (`LEGAL_SOURCE=legacy`). The design is the data platform's
+Status: built 2026-11-20 for Chronos dev; the default since 2026-12-31 (`LEGAL_SOURCE=v2`). The design is the data platform's
 `docs/domains/legislation/refactoring/dev-legal-v2-surface.md` (scrapper repo). This page records what the API does.
 
 ## The switch
 
 `LEGAL_SOURCE=v2` changes the legal module's acts, outline and render repositories and its search engine. The GraphQL
-schema, the REST routes and the MCP tools stay the same for both sources. `legacy` (the default) leaves today's
-behaviour unchanged.
+schema, the REST routes and the MCP tools stay the same for both sources. `legacy` reads the `legal`
+schema alone, as before v2.
 
 | What                                                                                                                                                          | Source on v2                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -33,7 +33,7 @@ behaviour unchanged.
   - references in and out (the citing act and the cited act);
   - incoming anchors (the source document's act);
   - the amendment count (the citing document's act);
-  - vocabulary counts.
+  - vocabulary counts (kinds and issuers are counted in legal_v2 itself).
 
   A bridged title or summary is withheld when the old document's render rows are not all public.
 
@@ -52,7 +52,8 @@ behaviour unchanged.
   with no filter and not on the sections channel, finds every act with that number, repealed ones too: known to be in
   force first, status not known next, repealed last. The caveat states the status and, when a held text states the
   repeal, its first day and the public act that made it, by its title when it has no citation (`doc`). Everything else
-  is a search by words, where `includeHistorical` decides.
+  is a search by words, where `includeHistorical` decides. `HG` and `Hotărârea Guvernului` ask for the
+  Government's decision: it stands first, and a lookup of one act never answers with another body's.
 - **Citation.** legal_v2 stores the act's natural key (`lege:363:2018:`) in `acts.display_citation` until the loader
   ports its formatter. The API formats `displayCitation` from legal_v2's own type, number, year and issuer with a port
   of the scrapper's `displayCitation` (`core/v2/display-citation.ts`), e.g. `Legea nr. 363/2018`, `HG nr. 5/2020`,
@@ -62,7 +63,8 @@ behaviour unchanged.
   When `legal` does not hold the act, `bridgedFields` is empty and every bridged fact is null on GraphQL and MCP. This
   covers `status`, `statusEvidence`, `inDegree`, `amendedAfterPublication`, `versionProvenance.amendedAfterPublication`,
   `timeline`, `timelineComplete`, `links` and `incomingAnchors`: unknown, never `necunoscut`, `{}`, 0, or an empty,
-  complete history. In the directory filters and the status grid such an act counts as `necunoscut`, so the STATUS
+  complete history. One line is known when a held text states the act's repeal: `timeline` then holds it alone and
+  `timelineComplete` is false. In the directory filters and the status grid such an act counts as `necunoscut`, so the STATUS
   buckets still add up to the total.
 - **Document ids.** A form is `f<form_id>`. An old numeric page id resolves, inside the body statement, to the newest
   capture of its PREFERRED route (`afis`, then `detail`, `detail_base`, `print`). A held preferred route answers 409; it

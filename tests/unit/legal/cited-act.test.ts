@@ -122,6 +122,29 @@ describe('resolveCitedAct / getAct (I-21)', () => {
     expect(r.getActCard).not.toHaveBeenCalled();
   });
 
+  it('a Government decision is never answered with the decision of another body', async () => {
+    const hg = act('1', 'guvernul', 'HG nr. 9/2022');
+    const other = act('126194', 'comitetul-national', 'Hotărârea nr. 9/2022');
+    const more = act('126195', 'banca-nationala-a-romaniei', 'Hotărârea nr. 9/2022');
+    for (const citation of [
+      'HG 9/2022',
+      'HG9/2022',
+      'H.G. nr. 9/2022',
+      'Hotărârea Guvernului nr. 9/2022',
+    ]) {
+      const found = await resolveCitedAct(repo({ byNumber: [other, hg, more] }), { citation });
+      expect(found._unsafeUnwrap()?.actId).toBe('1');
+      const none = await resolveCitedAct(repo({ byNumber: [other] }), { citation });
+      const { message } = none._unsafeUnwrapErr();
+      expect(message).toContain('names a Government decision, which none of its holders is');
+      expect(message).toContain('126194');
+    }
+    // without the Government's name any body's decision can be meant
+    const plain = { citation: 'Hotărârea nr. 9/2022' };
+    expect((await resolveCitedAct(repo({ byNumber: [other] }), plain))._unsafeUnwrap()).toBe(other);
+    expect((await resolveCitedAct(repo({ byNumber: [other, hg] }), plain)).isErr()).toBe(true);
+  });
+
   it('a capped holder read is a lower bound, not a count', async () => {
     const many = Array.from({ length: 26 }, (_, i) =>
       act(String(200000 + i), `emitent-${String(i)}`)

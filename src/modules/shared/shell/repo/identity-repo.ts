@@ -20,6 +20,7 @@ import {
 } from './organization-privacy.js';
 import { mapTerritory } from './territory-repo.js';
 import { databaseError, type ApiError } from '../../core/errors.js';
+import { resolveOrganization } from '../../core/resolve-organization.js';
 import {
   isWithheldOrganizationIdentifier,
   type Cui,
@@ -307,21 +308,8 @@ const identityReads = (db: Db, territories: BatchLoader<Cui, Territory | null>):
     }
   },
 
-  async resolve(cuiOrName: string): Promise<Result<OrgResolution | null, ApiError>> {
-    // A pure-digit (after RO strip) input is treated as a CUI; else name search.
-    const asCui = /^(?:RO)?([0-9]+)$/iu.exec(cuiOrName.trim())?.[1];
-    if (asCui !== undefined) {
-      const byCui = await this.findByCui(asCui);
-      return byCui.map((org) => (org === null ? null : { org, confidence: 1 }));
-    }
-    const byName = await this.searchByName(cuiOrName, 1);
-    if (byName.isErr()) return err(byName.error);
-    const top = byName.value[0];
-    if (top === undefined) return ok(null);
-    const full = await this.findByOrgId(top.orgId);
-    if (full.isErr()) return err(full.error);
-    if (full.value === null) return ok(null);
-    return ok({ org: full.value, confidence: Math.min(0.9, top.score ?? 0.5) });
+  resolve(cuiOrName: string): Promise<Result<OrgResolution | null, ApiError>> {
+    return resolveOrganization(this, cuiOrName);
   },
 
   async territoryForCui(cui: Cui): Promise<Result<Territory | null, ApiError>> {

@@ -109,7 +109,17 @@ const SEED = `
     (bill_key, initiative_kind, classification_method, classification_version, review_required, source_url, privacy_class)
   values
     ('t:bill:1', 'government',    'synthetic_rule', 'v1', false, 'https://example.invalid/1', 'public'),
-    ('t:bill:2', 'parliamentary', 'synthetic_rule', 'v1', false, 'https://example.invalid/2', 'restricted');
+    ('t:bill:2', 'parliamentary', 'synthetic_rule', 'v1', false, 'https://example.invalid/2', 'restricted'),
+    -- t:bill:3 has NO row; t:bill:4 is a member's bill whose source words say otherwise (below)
+    ('t:bill:4', 'parliamentary', 'synthetic_rule', 'v1', false, 'https://example.invalid/4', 'public'),
+    ('t:bill:5', 'government',    'synthetic_rule', 'v1', false, 'https://example.invalid/5', 'public'),
+    ('t:bill:6', 'unknown',       'synthetic_rule', 'v1', false, 'https://example.invalid/6', 'public'),
+    ('t:bill:7', 'parliamentary', 'synthetic_rule', 'v1', false, 'https://example.invalid/7', 'public'),
+    ('t:bill:9', 'government',    'synthetic_rule', 'v1', false, 'https://example.invalid/9', 'public');
+  update parliament.bills
+     set attrs = attrs || '{"procedure": {"tip_initiativa": "Proiect de Lege"},
+           "initiator_classification": {"value": "government"}, "last_event_date": "2026-03-04"}'::jsonb
+   where bill_key in ('t:bill:3', 't:bill:4', 't:bill:6');
 
   -- stenogram: a joint sitting held three times (preferred, public twin, restricted
   -- twin), single sittings either side, and one in another chamber.
@@ -382,6 +392,45 @@ describe('bill stage on real DDL', () => {
       lapsed: 1,
       unknown: 2,
     });
+  });
+
+  it('row, filter, counts and calendar agree on who initiated a bill', async () => {
+    const expected = {
+      government: ['t:bill:1'], // not the twin t:bill:5, not the restricted t:bill:9
+      parliamentary: ['t:bill:4', 't:bill:7'], // t:bill:2 has a restricted row
+    } as const;
+    const all = (
+      await repo!.listBills({}, 'updated_desc', { page: 1, pageSize: 50 })
+    )._unsafeUnwrap().rows;
+    for (const kind of ['government', 'parliamentary'] as const) {
+      const filter: FilterInput = { billType: { eq: kind } };
+      const page = (
+        await repo!.listBills(filter, 'updated_desc', { page: 1, pageSize: 50 })
+      )._unsafeUnwrap();
+      expect(keysOf(page.rows), kind).toEqual(expected[kind]);
+      expect(page.total, kind).toBe(expected[kind].length);
+      expect(keysOf(all.filter((b) => b.initiativeKind === kind))).toEqual(expected[kind]);
+      const counts = (await repo!.billStatusCounts(filter))._unsafeUnwrap();
+      expect(counts.total, kind).toBe(expected[kind].length);
+    }
+    // What the bill's own JSON says stays on the row and decides nothing: t:bill:3 has no row in
+    // the projection and t:bill:6 is unknown there, so neither kind holds them.
+    expect(all.find((b) => b.billKey === 't:bill:4')).toMatchObject({
+      billType: 'Proiect de Lege',
+      initiatorType: 'government',
+      initiativeKind: 'parliamentary',
+    });
+    const both = (
+      await repo!.listBills({ billType: { in: ['government', 'parliamentary'] } }, 'updated_desc', {
+        page: 1,
+        pageSize: 50,
+      })
+    )._unsafeUnwrap();
+    expect(keysOf(both.rows)).toEqual(['t:bill:1', 't:bill:4', 't:bill:7']);
+    const days = async (kind: string): Promise<unknown> =>
+      (await repo!.billActivity(2026, { billType: { eq: kind } }))._unsafeUnwrap().days;
+    expect(await days('parliamentary')).toEqual([{ date: '2026-03-04', total: 1 }]);
+    expect(await days('government')).toEqual([]);
   });
 
   it('reads register references with and without a prefix', async () => {

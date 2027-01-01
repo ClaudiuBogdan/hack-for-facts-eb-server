@@ -150,6 +150,7 @@ describe('combinations the wave-1 rollups rejected now route (ClickHouse serves 
 
   it('withholds supplier geography, filter or dimension, while the registry invariant fails', () => {
     const withheld = { frameworkRole: false, supplierGeography: false } as const;
+    const message = 'supplier geography is not available for this analysis';
     for (const [scope, field] of [
       [{ supplierRegion: 'Nord-Vest' }, 'supplierRegion'],
       [{ supplierCounty: 'CJ' }, 'supplierCounty'],
@@ -157,14 +158,11 @@ describe('combinations the wave-1 rollups rejected now route (ClickHouse serves 
     ] as const) {
       expect(
         routeAnalysis(scope, 'stats', undefined, undefined, withheld)._unsafeUnwrapErr()
-      ).toMatchObject({
-        type: 'InvalidInput',
-        field,
-      });
+      ).toEqual({ type: 'InvalidInput', message, field });
     }
     expect(
       routeAnalysis({}, 'breakdown', 'supplierCounty', undefined, withheld)._unsafeUnwrapErr()
-    ).toMatchObject({ type: 'InvalidInput', field: 'dimension' });
+    ).toEqual({ type: 'InvalidInput', message, field: 'dimension' });
     // The supplier identity and the buyer's place stay served.
     expect(
       routeAnalysis({ supplierCui: '11805367' }, 'stats', undefined, undefined, withheld).isOk()

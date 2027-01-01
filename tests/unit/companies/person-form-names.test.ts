@@ -51,7 +51,7 @@ const row = (over: Partial<ProfileColumnsRow>): ProfileColumnsRow => ({
 describe('the profile of a natural-person form', () => {
   it('carries the registry name masked, and reads as one', () => {
     const profile = profileFromRow(row({}), false);
-    expect(profile?.name).toEqual({ value: 'TE*****U FI***V PFA', basis: 'single_observation' });
+    expect(profile?.name).toEqual({ value: 'T*** F*** PFA', basis: 'single_observation' });
     expect(isNaturalPersonProfile(profile)).toBe(true);
     // The other registry facts are as read.
     expect(profile?.legalForm.value).toBe('PFA');
@@ -60,13 +60,13 @@ describe('the profile of a natural-person form', () => {
 
   it('is one by its legal form alone, and by its reason alone', () => {
     const byForm = profileFromRow(row({ p_legal_form: 'II', p_eligibility_reason: null }), false);
-    expect(byForm?.name.value).toBe('TE*****U FI***V PFA');
+    expect(byForm?.name.value).toBe('T*** F*** PFA');
     expect(isNaturalPersonProfile(byForm)).toBe(true);
     const byReason = profileFromRow(
       row({ p_legal_form: null, p_legal_form_basis: 'missing' }),
       false
     );
-    expect(byReason?.name.value).toBe('TE*****U FI***V PFA');
+    expect(byReason?.name.value).toBe('T*** F*** PFA');
     expect(isNaturalPersonProfile(byReason)).toBe(true);
   });
 
@@ -123,7 +123,7 @@ describe('the profile of a code with more than one recorded form', () => {
 
   it('carries the registry name masked when the forms read says so, and its other facts as read', () => {
     const profile = profileFromRow(row(several), true);
-    expect(profile?.name).toEqual({ value: 'TE*****U FI***V PFA', basis: 'single_observation' });
+    expect(profile?.name).toEqual({ value: 'T*** F*** PFA', basis: 'single_observation' });
     expect(profile?.legalForm).toEqual({ value: null, basis: 'multiple_values' });
     expect(profile?.legalPersonEligibility).toBe('unresolved');
     expect(profile?.eligibilityReason).toBe('legal_form_multiple_values');
@@ -140,7 +140,7 @@ describe('the profile of a code with more than one recorded form', () => {
       row({ p_legal_form: 'XYZ', p_eligibility_reason: 'legal_form_unknown_code' }),
       false
     );
-    expect(profile?.name.value).toBe('TE*****U FI***V PFA');
+    expect(profile?.name.value).toBe('T*** F*** PFA');
     expect(isNaturalPersonProfile(profile)).toBe(true);
   });
 
@@ -150,7 +150,7 @@ describe('the profile of a code with more than one recorded form', () => {
       true
     );
     expect(displayName('Testescu Fictiv', unnamed, PERSON, true)).toEqual({
-      name: 'Te*****u Fi***v',
+      name: 'T*** F***',
       nameSource: 'core_organization',
     });
     expect(
@@ -162,7 +162,7 @@ describe('the profile of a code with more than one recorded form', () => {
         hasActiveObservation: false,
         identifiers: [],
       })
-    ).toMatchObject({ name: 'Te*****u Fi***v', nameSource: 'core_organization' });
+    ).toMatchObject({ name: 'T*** F***', nameSource: 'core_organization' });
   });
 });
 
@@ -176,14 +176,14 @@ describe('the display name of a natural-person form', () => {
 
   it('is the masked registry name', () => {
     expect(displayName('Testescu Fictiv', person, PERSON, false)).toEqual({
-      name: 'TE*****U FI***V PFA',
+      name: 'T*** F*** PFA',
       nameSource: 'onrc_edition',
     });
   });
 
   it('is the masked directory name when the registry has none', () => {
     expect(displayName('Testescu Fictiv', personWithoutName, PERSON, false)).toEqual({
-      name: 'Te*****u Fi***v',
+      name: 'T*** F***',
       nameSource: 'core_organization',
     });
   });
@@ -218,7 +218,7 @@ describe('the company values of a search hit, for a natural-person form', () => 
 
   it('name it by the masked registry name', () => {
     expect(values('Testescu Fictiv', profileFromRow(row({}), false))).toMatchObject({
-      name: 'TE*****U FI***V PFA',
+      name: 'T*** F*** PFA',
       nameSource: 'onrc_edition',
       legalForm: 'PFA',
     });
@@ -226,7 +226,7 @@ describe('the company values of a search hit, for a natural-person form', () => 
 
   it('name it by the masked directory name when the registry has none, or by the code', () => {
     expect(values('Testescu Fictiv', unnamed)).toMatchObject({
-      name: 'Te*****u Fi***v',
+      name: 'T*** F***',
       nameSource: 'core_organization',
     });
     expect(values('12345', unnamed).name).toBe(PERSON);
@@ -243,7 +243,7 @@ describe('a code the forms read of the kernel gives as a natural-person form', (
 
   it('has the name of its profile masked, whatever form the pinned profile has', () => {
     const profile = profileFromRow(companyRow, true);
-    expect(profile?.name).toEqual({ value: 'AL*A TE*T SRL', basis: 'single_observation' });
+    expect(profile?.name).toEqual({ value: 'A*** T*** SRL', basis: 'single_observation' });
     // The other registry facts are as read, and the profile alone still reads as a company:
     // the answer of the forms read is carried beside it, never inside it.
     expect(profile?.legalForm.value).toBe('SRL');
@@ -261,13 +261,13 @@ describe('a code the forms read of the kernel gives as a natural-person form', (
       }),
       true
     );
-    expect(profile?.name.value).toBe('AL*A TE*T SRL');
+    expect(profile?.name.value).toBe('A*** T*** SRL');
     expect(profile?.legalForm).toEqual({ value: null, basis: 'unresolved' });
   });
 
   it('has its directory name masked without a profile, and with a profile that has no name', () => {
     expect(displayName('Testescu Fictiv', null, PERSON, true)).toEqual({
-      name: 'Te*****u Fi***v',
+      name: 'T*** F***',
       nameSource: 'core_organization',
     });
     const unnamed = profileFromRow(
@@ -280,7 +280,7 @@ describe('a code the forms read of the kernel gives as a natural-person form', (
       true
     );
     expect(displayName('Testescu Fictiv', unnamed, PERSON, true)).toEqual({
-      name: 'Te*****u Fi***v',
+      name: 'T*** F***',
       nameSource: 'core_organization',
     });
     expect(displayName('12345', null, PERSON, true).name).toBe(PERSON);
@@ -297,7 +297,7 @@ describe('a code the forms read of the kernel gives as a natural-person form', (
     });
     expect(values).toMatchObject({
       registryState: 'not_in_edition',
-      name: 'Te*****u Fi***v',
+      name: 'T*** F***',
       nameSource: 'core_organization',
     });
     expect(
@@ -309,13 +309,13 @@ describe('a code the forms read of the kernel gives as a natural-person form', (
         hasActiveObservation: false,
         identifiers: [],
       })
-    ).toMatchObject({ name: 'AL*A TE*T SRL', nameSource: 'onrc_edition', legalForm: 'SRL' });
+    ).toMatchObject({ name: 'A*** T*** SRL', nameSource: 'onrc_edition', legalForm: 'SRL' });
   });
 });
 
 describe('servedCompanyName', () => {
   it('masks a name of a natural-person form and leaves any other as it is', () => {
-    expect(servedCompanyName('TESTESCU FICTIV', true)).toBe('TE*****U FI***V');
+    expect(servedCompanyName('TESTESCU FICTIV', true)).toBe('T*** F***');
     expect(servedCompanyName('TESTESCU FICTIV', false)).toBe('TESTESCU FICTIV');
     expect(servedCompanyName('12345', true)).toBeNull();
     expect(servedCompanyName(null, true)).toBeNull();

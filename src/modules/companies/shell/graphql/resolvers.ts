@@ -24,13 +24,14 @@ import {
   normalizeOffset,
   owningResultGuardOf,
   responsePathOf,
+  selectedFieldNames,
+  selectedSubfieldNames,
   serviceUnavailable,
   type ApiError,
   type ContributorRegistry,
   type FilterInput,
 } from '@/modules/shared/index.js';
 
-import { selectedFieldNames, selectedSubfieldNames } from './selected-fields.js';
 import {
   confirmAnafSecondaryLinks,
   lookupAnafSecondaryLinks,
@@ -199,7 +200,11 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         const financialFields = selectedSubfieldNames(info, 'financials');
         const composition = unwrap(
           await makeCompanyComposition(deps, args.cui, {
-            publicMoney: selected.has('publicMoney') || selected.has('directPurchaseCoverage'),
+            publicMoney:
+              selected.has('publicMoney') ||
+              selected.has('directPurchaseCoverage') ||
+              selected.has('pnrrCommitmentsAsOf'),
+            pnrrCommitmentsDay: selected.has('pnrrCommitmentsAsOf'),
             omitTopPayers: !selectedSubfieldNames(info, 'publicMoney').has('topPayers'),
             financialQualityAssessment: selected.has('financialQualityAssessment'),
             registrationDiff: selected.has('registrationDiff'),
@@ -250,7 +255,13 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
 
       companies: async (
         _r: unknown,
-        args: { filter?: FilterInput; q?: string; sort?: string; first?: number; after?: string }
+        args: {
+          filter?: FilterInput;
+          q?: string | null;
+          sort?: string;
+          first?: number;
+          after?: string;
+        }
       ) => {
         const filter = args.filter ?? {};
         const sort = GQL_SORT[args.sort ?? 'NAME'] ?? 'name';
@@ -269,7 +280,7 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         // The name query selects the candidate population on its own, so it is
         // part of the cursor identity too (CQA-26): exactly the string the
         // candidate resolution receives, a blank `q` being no query.
-        const nameQuery = args.q !== undefined && args.q.trim() !== '' ? args.q : undefined;
+        const nameQuery = args.q != null && args.q.trim() !== '' ? args.q : undefined;
         const fhash =
           fhashFor(companiesFilterSpec, normForHash.value) +
           (nameQuery === undefined ? '' : `.q${filterHash(nameQuery)}`);
@@ -334,7 +345,7 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
         const res = unwrap(
           await makeCompanyList(deps, {
             filter,
-            ...(args.q !== undefined && { q: args.q }),
+            ...(args.q != null && { q: args.q }),
             sort,
             page,
             ...(expectedScopeKey !== undefined && { expectedScopeKey }),
@@ -481,6 +492,8 @@ export const makeCompaniesResolvers = (deps: CompaniesResolverDeps): Record<stri
       // The same read as publicMoney, whichever of the two is selected.
       directPurchaseCoverage: (parent: object) =>
         unwrap(partsOf(parent)?.directPurchaseCoverage ?? notPrepared()),
+      pnrrCommitmentsAsOf: (parent: object) =>
+        unwrap(partsOf(parent)?.pnrrCommitmentsAsOf ?? notPrepared()),
       // Advisory quality flags — same pattern.
       financialQualityAssessment: (parent: object) =>
         unwrap(partsOf(parent)?.financialQualityAssessment ?? notPrepared()),

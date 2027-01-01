@@ -167,7 +167,7 @@ export const searchParliamentStenogramSessionsInput = {
     .boolean()
     .optional()
     .describe(
-      'true lists EVERY capture of a joint sitting. By default a sitting both houses published lists once, as its preferred capture (see isPreferredCapture / alternateCaptureKeys on each item); with a mandateKey, a second capture still lists when only it holds that speaker.'
+      'true lists EVERY capture of a sitting held more than once. By default such a sitting (a joint one both houses published, or a Senate transcript that got a second key) lists once, as its preferred capture when that one meets the filter (see isPreferredCapture / alternateCaptureKeys on each item); with a mandateKey, a second capture still lists when only it holds that speaker.'
     ),
   limit: z.number().int().min(1).max(100).optional().describe('Max sittings (default 20).'),
   after: z

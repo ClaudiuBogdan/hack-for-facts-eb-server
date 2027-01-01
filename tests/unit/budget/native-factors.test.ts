@@ -13,8 +13,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   makeNativeBudgetFactors,
+  makeNativeExchangeRates,
   NATIVE_FACTOR_SET_DIGEST,
   NATIVE_FACTOR_SET_ID,
+  NATIVE_OPEN_RATES,
 } from '@/modules/budget/shell/native/factors.js';
 
 import setThree from '../normalization/fixtures/factor-set-3.json' with { type: 'json' };
@@ -50,6 +52,54 @@ const reader = (load: FactorSetReaderPort['load']) => {
   };
   return { requested, port };
 };
+
+const setThreeReader = () =>
+  reader(() =>
+    Promise.resolve(
+      ok<FactorSetTable>({
+        factorSetId: setThree.factorSetId,
+        manifestDigest: setThree.digest,
+        // The read fixture, value text as PostgreSQL returned it (kinds and YEAR frequency).
+        rows: setThree.rows as readonly FactorSetRow[],
+      })
+    )
+  ).port;
+
+describe('makeNativeExchangeRates', () => {
+  it('gives the average rates of a year, and how many months an open year covers', async () => {
+    const rates = makeNativeExchangeRates(makeNativeBudgetFactors(setThreeReader()));
+    expect(await rates(2026)).toEqual({
+      year: 2026,
+      months: 11,
+      ronPerEur: '5.2079',
+      ronPerUsd: '4.5207',
+    });
+    expect(await rates(2025)).toEqual({
+      year: 2025,
+      months: 12,
+      ronPerEur: '5.0415',
+      ronPerUsd: '4.4705',
+    });
+    // No rate for that year yet: the newest year that has both.
+    expect(await rates(2028)).toEqual(await rates(2026));
+    expect(await rates(1990)).toBeNull();
+  });
+
+  it('ties the open year to the pinned set: moving the pin means looking at both', () => {
+    expect(NATIVE_OPEN_RATES).toEqual({
+      factorSetId: NATIVE_FACTOR_SET_ID,
+      year: 2026,
+      months: 11,
+    });
+  });
+
+  it('gives none while the set cannot be read', async () => {
+    const { port } = reader(() =>
+      Promise.resolve(err({ type: 'ServiceUnavailable', message: 'set 3 is not promoted' }))
+    );
+    expect(await makeNativeExchangeRates(makeNativeBudgetFactors(port))(2026)).toBeNull();
+  });
+});
 
 describe('makeNativeBudgetFactors', () => {
   it('pins set 3 under its recorded digest', () => {
@@ -100,14 +150,7 @@ describe('makeNativeBudgetFactors', () => {
   });
 
   it('serves the promoted set-3 2026 EUR and USD rates from the read fixture', async () => {
-    const fixtureTable: FactorSetTable = {
-      factorSetId: setThree.factorSetId,
-      manifestDigest: setThree.digest,
-      // The read fixture, value text as PostgreSQL returned it (kinds and YEAR frequency).
-      rows: setThree.rows as readonly FactorSetRow[],
-    };
-    const { port } = reader(() => Promise.resolve(ok(fixtureTable)));
-    const factors = makeNativeBudgetFactors(port);
+    const factors = makeNativeBudgetFactors(setThreeReader());
     const eur = (await factors.yearly('ron_per_eur'))._unsafeUnwrap();
     const usd = (await factors.yearly('ron_per_usd'))._unsafeUnwrap();
     expect(eur?.get(2026)?.toString()).toBe('5.2079');

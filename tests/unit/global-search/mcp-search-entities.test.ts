@@ -286,7 +286,7 @@ describe('search_entities — structured envelope', () => {
       { scopes: [{ scopeKey: SCOPE_B, published: true }] },
       { naturalPersonCodes: async () => ok(new Set(['123', '77'])) }
     );
-    const res = await getSearchTool(tools).handler({ query: 'testescu' });
+    const res = await getSearchTool(tools).handler({ query: 'testescu fictiv' });
 
     expect(res.ok).toBe(true);
     expect(res.meta).toMatchObject({
@@ -295,12 +295,12 @@ describe('search_entities — structured envelope', () => {
     });
     const items = res.items as { docKey?: string; title: string; attrs?: unknown }[];
     const masked = items.find((item) => item.docKey === '123');
-    expect(masked?.title).toBe('TE*****U FI***V PFA');
-    expect(masked).toMatchObject({ company: { name: 'TE*****U FI***V PFA' } });
+    expect(masked?.title).toBe('T*** F*** PFA');
+    expect(masked).toMatchObject({ company: { name: 'T*** F*** PFA' } });
     // The index document's own attributes do not travel with a masked hit.
     expect(masked).not.toHaveProperty('attrs');
     const other = items.find((item) => item.docKey === '77');
-    expect(other?.title).toBe('TE*****U FI***V II');
+    expect(other?.title).toBe('T*** F*** II');
     expect(other).not.toHaveProperty('attrs');
     expect(other).not.toHaveProperty('subtitle');
     expect(JSON.stringify(res)).not.toMatch(/TESTESCU|FICTIV|ACME OLD|CONTACT_SENTINEL/u);
@@ -345,10 +345,7 @@ describe('search_entities — structured envelope', () => {
     const tools = buildTools(
       { hits: [makeHit()] },
       {
-        confirm: () =>
-          err(
-            serviceUnavailable('the access of the served identities could not be rechecked; retry')
-          ),
+        confirm: () => err(serviceUnavailable('the search results could not be confirmed; retry')),
       }
     );
     const res = await getSearchTool(tools).handler({ query: 'acme' });
@@ -357,7 +354,7 @@ describe('search_entities — structured envelope', () => {
       kind: 'entity_search',
       errorType: 'ServiceUnavailable',
       errorCode: 'SERVICE_UNAVAILABLE',
-      error: 'the access of the served identities could not be rechecked; retry',
+      error: 'the search results could not be confirmed; retry',
     });
   });
 

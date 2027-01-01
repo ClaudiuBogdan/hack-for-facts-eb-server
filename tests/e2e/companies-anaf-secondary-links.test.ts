@@ -41,6 +41,8 @@ beforeAll(async () => {
       legal_person_eligibility text default 'eligible', privacy_class text default 'public',
       identity_observations integer default 1, primary key(edition_id, cui)
     );
+    create table companies_v2.fiscal_status (cui text primary key, privacy_class text not null);
+    create table core.person_codes (code text primary key);
     create table companies_v2.onrc_identity_observations (edition_id bigint, cui text, legal_form_token text);
     create function companies_v2.onrc_display_text(value text) returns text language sql immutable
       as $$ select nullif(btrim(value), '') $$;
@@ -67,7 +69,13 @@ beforeAll(async () => {
       (1,'91500271',null,'legal_form_unresolved','unresolved','public',2),
       (3,'91500280','SRL',null,'eligible','restricted',1),
       (1,'91500298',null,'legal_form_multiple_values','unresolved','public',2);
-    insert into core.organizations values ('91500298','company','public');
+    insert into core.organizations values ('91500298','company','public'), ('91500336','company','public'),
+      ('91500360','company','public');
+    insert into core.person_codes values ('91500352'), ('91500360');
+    insert into companies_v2.fiscal_status values
+      ('91500000','public'), ('91500018','public'), ('91500344','public'),
+      ('91500352','public'), ('91500360','public'),
+      ('91500310','restricted'), ('91500328','personal_moderate'), ('91500336','restricted');
     insert into companies_v2.anaf_secondary_links(effective_date,branch_cui,parent_cui,taxpayer_class) values
       ('2025-07-01','91500018','91500000','large'),
       ('2025-07-01','91500034','91500000','large'),
@@ -82,12 +90,13 @@ beforeAll(async () => {
     insert into companies_v2.anaf_secondary_links(effective_date,branch_cui,parent_cui,taxpayer_class)
       select '2025-07-01', code, '91500000', 'large' from unnest(array[
         '91500050','91500107','91500115','91500123','91500131','91500140','91500158','91500166',
-        '91500263','91500271','91500280'
+        '91500263','91500271','91500280','91500310','91500328','91500352'
       ]) code;
     insert into companies_v2.anaf_secondary_links(effective_date,branch_cui,parent_cui,taxpayer_class)
       select '2025-07-01', child, central, 'large' from (values
         ('91500204','91500069'), ('91500212','91500077'), ('91500220','91500085'),
-        ('91500239','91500034'), ('91500247','91500255'), ('91500301','91500298')
+        ('91500239','91500034'), ('91500247','91500255'), ('91500301','91500298'),
+        ('91500344','91500336'), ('91500379','91500360')
       ) as pairs(child, central);
   `.execute(db);
 });
@@ -220,7 +229,7 @@ describe('ANAF links on PostgreSQL', () => {
     expect(january.asCentral.edges.map((e) => e.node.branchCui)).toEqual(['91500174', '91500093']);
   });
 
-  it('hides restricted links, private endpoints, person forms, withdrawals and invalid parents from either direction', async ({
+  it('hides restricted links, private endpoints, non-public tax rows, listed codes, person forms, withdrawals and invalid parents from either direction', async ({
     skip,
   }) => {
     if (!dockerAvailable) skip();
@@ -243,10 +252,24 @@ describe('ANAF links on PostgreSQL', () => {
       '91500271',
       '91500280',
       '91500301',
+      '91500310',
+      '91500328',
+      '91500344',
+      '91500352',
+      '91500379',
     ]) {
       expect((await lookup(code)).asSecondary, code).toEqual([]);
     }
-    for (const code of ['91500069', '91500077', '91500085', '91500034', '91500255', '91500298']) {
+    for (const code of [
+      '91500069',
+      '91500077',
+      '91500085',
+      '91500034',
+      '91500255',
+      '91500298',
+      '91500336',
+      '91500360',
+    ]) {
       expect((await lookup(code)).asCentral.visibleObservationCount, code).toBe(0);
     }
   });
@@ -282,19 +305,25 @@ describe('ANAF links on PostgreSQL', () => {
     }
   });
 
-  it('fails closed when the withdrawal check cannot be read, even for an uncovered date', async ({
-    skip,
-  }) => {
+  it('fails closed when a check cannot be read, even for an uncovered date', async ({ skip }) => {
     if (!dockerAvailable) skip();
     const db = getTestClients().budgetDb;
-    await sql`alter table companies_v2.onrc_editions rename to unavailable`.execute(db);
-    try {
-      for (const effectiveDate of [null, '2025-06-30']) {
-        const result = await lookupAnafSecondaryLinks(read, { cui: parent, effectiveDate });
-        expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    for (const [schema, table] of [
+      ['companies_v2', 'onrc_editions'],
+      ['companies_v2', 'fiscal_status'],
+      ['core', 'person_codes'],
+    ] as const) {
+      await sql`alter table ${sql.id(schema, table)} rename to unavailable`.execute(db);
+      try {
+        for (const effectiveDate of [null, '2025-06-30']) {
+          const result = await lookupAnafSecondaryLinks(read, { cui: parent, effectiveDate });
+          expect(result._unsafeUnwrapErr().type, table).toBe('ServiceUnavailable');
+        }
+      } finally {
+        await sql`alter table ${sql.id(schema, 'unavailable')} rename to ${sql.id(table)}`.execute(
+          db
+        );
       }
-    } finally {
-      await sql`alter table companies_v2.unavailable rename to onrc_editions`.execute(db);
     }
   });
 });

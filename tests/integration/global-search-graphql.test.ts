@@ -240,10 +240,10 @@ describe('searchEntities resolver — happy path', () => {
       naturalPersonForms: { naturalPersonCodes: async () => ok(new Set(['123'])) },
     });
     for (const request of ['the first request', 'the request answered from the cache']) {
-      const result = await resolver(deps)(null, { q: 'testescu' }, ctx());
+      const result = await resolver(deps)(null, { q: 'fictiv testescu' }, ctx());
       const masked = result.hits.find((hit) => hit.docKey === '123');
-      expect(masked?.title, request).toBe('TE*****U FI***V PFA');
-      expect(masked?.company?.name).toBe('TE*****U FI***V PFA');
+      expect(masked?.title, request).toBe('T*** F*** PFA');
+      expect(masked?.company?.name).toBe('T*** F*** PFA');
       expect(JSON.stringify(result.hits)).not.toMatch(/TESTESCU|FICTIV|ACME OLD/u);
       // A hit of another form on the same page is served as before.
       expect(result.hits.some((hit) => hit.title === ngoHit().title)).toBe(true);
@@ -296,7 +296,8 @@ describe('searchEntities — a masked hit keeps the shape the web client reads',
 
   const ask = async (
     hits: readonly SearchHit[],
-    naturalPersonForms: GlobalSearchDeps['naturalPersonForms']
+    naturalPersonForms: GlobalSearchDeps['naturalPersonForms'],
+    q = 'testescu fictiv'
   ): Promise<ClientAnswer> => {
     const { deps } = makeDeps({ hits, naturalPersonForms });
     const schema = makeExecutableSchema({
@@ -306,7 +307,7 @@ describe('searchEntities — a masked hit keeps the shape the web client reads',
     });
     const response = await graphql({
       schema,
-      source: `{ searchEntities(q: "testescu") { degraded companyContribution companyContributionReason
+      source: `{ searchEntities(q: "${q}") { degraded companyContribution companyContributionReason
         hits { ${HIT_FIELDS} company { ${COMPANY_FIELDS} } } } }`,
       contextValue: ctx(),
     });
@@ -343,8 +344,8 @@ describe('searchEntities — a masked hit keeps the shape the web client reads',
     });
     const hit = answer.hits[0];
     expectReadableCompanyDocument(hit, '123');
-    expect(hit?.title).toBe('TE*****U FI***V PFA');
-    expect(hit?.company?.name).toBe('TE*****U FI***V PFA');
+    expect(hit?.title).toBe('T*** F*** PFA');
+    expect(hit?.company?.name).toBe('T*** F*** PFA');
     // The subtitle of a company document is built by the API; the index address is not served.
     expect(hit?.subtitle).toMatch(/^PFA/u);
     expect(hit?.url).toBeNull();
@@ -352,7 +353,8 @@ describe('searchEntities — a masked hit keeps the shape the web client reads',
   });
 
   it('a name the mask leaves nothing of: the code stands in, never a blank', async () => {
-    const answer = await ask([soleTraderNamed('12345')], persons('123'));
+    // Such a name has no word to search by: the code finds it.
+    const answer = await ask([soleTraderNamed('12345')], persons('123'), '123');
     const hit = answer.hits[0];
     expectReadableCompanyDocument(hit, '123');
     expect(hit?.title).toBe('123');
@@ -759,9 +761,7 @@ describe('searchEntities — an overdue rebuild of the index', () => {
 // The owning-result final decision (company scope / served identity access)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const REFUSAL = serviceUnavailable(
-  'the access of the served identities could not be rechecked; retry'
-);
+const REFUSAL = serviceUnavailable('the search results could not be confirmed; retry');
 const rootInfo = { path: { key: 'searchEntities', prev: undefined } } as GraphQLResolveInfo;
 
 describe('searchEntities — final GraphQL composition', () => {

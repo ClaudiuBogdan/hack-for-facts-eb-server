@@ -920,7 +920,7 @@ describe('the two-edition diff never compares incomplete value sets', () => {
         ])
       ).toMatchObject({
         status: 'changed',
-        changes: [{ field: 'legalName', from: 'QZ**X PFA', to: 'QZ**X PFA' }],
+        changes: [{ field: 'legalName', from: 'Q*** PFA', to: 'Q*** PFA' }],
       });
     });
 
@@ -951,7 +951,7 @@ describe('the two-edition diff never compares incomplete value sets', () => {
         ])
       ).toMatchObject({
         status: 'changed',
-        changes: [{ field: 'legalName', from: CUI, to: 'QZ**X PFA' }],
+        changes: [{ field: 'legalName', from: CUI, to: 'Q*** PFA' }],
       });
     });
   });
@@ -1224,7 +1224,7 @@ describe('scopeFromKey accepts exactly the keys the capture and the unavailable 
       UNPUBLISHED_SCOPE,
       WITHDRAWN_SCOPE,
       UNAVAILABLE_SCOPE,
-      unavailableRegistry('the company access (privacy) epoch is not readable'),
+      unavailableRegistry('another reason'),
     ]) {
       const key = registryScopeKey(scope);
       expect(registryScopeKey(scopeFromKey(key) ?? unavailableRegistry('x'))).toBe(key);

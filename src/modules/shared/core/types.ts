@@ -349,6 +349,12 @@ export interface IncomingMoney {
   readonly topPayers: readonly Counterparty[];
   /** The day of the newest direct purchase it could hold; null while the release counts none at all. */
   readonly directPurchasesThrough: IsoDate | null;
+  /**
+   * The publisher's own day of the project list the PNRR commitments in `summary` were taken from.
+   * Only when asked for (`commitmentsDay`). Null without commitments, for commitments of another
+   * source, and while the day is not known.
+   */
+  readonly commitmentsAsOf?: IsoDate | null;
 }
 
 /** One year of a party's direct purchases, by their finalization day; null for those without one. */
@@ -526,6 +532,9 @@ export interface SearchFacet {
 // Entity-grade search doc types (§4.5) — mirrors the scrapper `entities` index
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** The parliament's kinds of entry in that index: their text follows the parliament's text rule. */
+export const PARLIAMENT_ENTITY_DOC_TYPES = ['member', 'bill', 'committee'] as const;
+
 /**
  * The `doc_type` set of the `entities` Meili palette index — the allowlist for
  * global-search filters. KEEP IN SYNC with `PALETTE_DOC_TYPES` in the scrapper's
@@ -551,9 +560,7 @@ export const SEARCH_ENTITY_DOC_TYPES = [
   'ngo',
   'organization_unclassified',
   'pnrr_entity',
-  'member',
-  'bill',
-  'committee',
+  ...PARLIAMENT_ENTITY_DOC_TYPES,
   'legal_act',
   'mo_act',
   'ins_dataset',

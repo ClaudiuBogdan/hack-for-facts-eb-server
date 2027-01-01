@@ -298,7 +298,7 @@ spec:
             - containerPort: 3000
               protocol: TCP
           readinessProbe:
-            failureThreshold: 1
+            failureThreshold: 3
             httpGet:
               path: /api/v1/ready
               port: 3000

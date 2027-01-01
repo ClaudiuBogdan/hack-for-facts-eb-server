@@ -22,7 +22,9 @@ import { gunzip, gzip } from 'node:zlib';
 import { Redis } from 'ioredis';
 import { err, ok, type Result } from 'neverthrow';
 
+import { inPieces } from './pieces.js';
 import { serviceUnavailable, type ApiError } from '../../core/errors.js';
+import { pieceEnds, type InPieces } from '../../core/sitemap.js';
 
 import type { QueueRedisHealthConfig } from '@/infra/queue/redis-health.js';
 
@@ -85,11 +87,24 @@ export const decodeSharedList = async (
   if (Number(count) > MAX_SHARED_CODES) return err('corrupt');
   if (blobKey !== key) return err('other-scope');
   if (digestOf(body) !== digest) return err('corrupt');
-  const codes = body === '' ? [] : body.split('\n');
-  if (codes.length !== Number(count)) return err('corrupt');
-  if (!codes.every((code) => CODE.test(code))) return err('corrupt');
-  return ok(codes);
+  const codes = body === '' ? [] : await inPieces(codesOf(body));
+  return codes?.length === Number(count) ? ok(codes) : err('corrupt');
 };
+
+/** The codes of a body, one a line; null at the first line that is none. */
+function* codesOf(body: string): InPieces<string[] | null> {
+  const codes: string[] = [];
+  for (let start = 0; start <= body.length;) {
+    if (pieceEnds(codes.length)) yield;
+    const newline = body.indexOf('\n', start);
+    const end = newline === -1 ? body.length : newline;
+    const code = body.slice(start, end);
+    if (!CODE.test(code)) return null;
+    codes.push(code);
+    start = end + 1;
+  }
+  return codes;
+}
 
 /** The shared store of sitemap lists: a missing key reads null. */
 export interface SitemapShare {

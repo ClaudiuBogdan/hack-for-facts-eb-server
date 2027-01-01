@@ -42,7 +42,7 @@ const { graphql } = createRequire(import.meta.url)('graphql') as typeof import('
 const PERSON = '9921001';
 const BODY = '9921005';
 const PERSON_NAME = 'TESTESCU FICTIV PFA';
-const PERSON_MASKED = 'TE*****U FI***V PFA';
+const PERSON_MASKED = 'T*** F*** PFA';
 const BODY_NAME = 'PRIMARIA DE TEST';
 
 const entity = (cui: string, name: string): GroupedEntity => ({

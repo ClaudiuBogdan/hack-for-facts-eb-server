@@ -78,6 +78,8 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     disclosed: Boolean
     "foreign winners only: the country, ISO 3166-1 alpha-2 (e.g. TR). Null for every other kind."
     country: String
+    "True: a partner in a joint award, read from the bidding documents. False: a winner the award notice lists. Null: not known."
+    groupPartner: Boolean
   }
 
   "A lot of a contract award. estimatedValue is an estimate as published, never a total."
@@ -87,6 +89,7 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     title: String
     cpvCode: String
     estimatedValue: String
+    "RON, EUR or USD as the portal names it; portal:<number> for a number we have no name for. Null: none stated."
     currency: String
     isEuFunded: Boolean
     cancelledStatus: String
@@ -111,6 +114,7 @@ export const caRecordsTypeDefs = /* GraphQL */ `
     headStatus: String
     amountLei: String
     nativeAmount: String
+    "RON, EUR or USD as the portal names it; portal:<number> for a number we have no name for. Null: none stated."
     currency: String
     fxSource: String
     vatBasis: String!

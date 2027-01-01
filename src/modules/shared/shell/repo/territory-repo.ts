@@ -9,7 +9,7 @@
 import { sql, type Kysely } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
-import { foldDiacritics } from './fold.js';
+import { foldDiacritics, foldedPattern } from './fold.js';
 import { isUatPresentationTerritory } from './territory-predicates.js';
 import { databaseError, type ApiError } from '../../core/errors.js';
 
@@ -111,18 +111,18 @@ export const makeTerritoryRepo = (db: Db): TerritoryRepo => ({
 
   async searchUat(q: string, limit: number): Promise<Result<readonly Territory[], ApiError>> {
     const folded = foldDiacritics(q);
-    if (folded === '') return ok([]);
-    const escapedRaw = q.trim().replace(/[%_\\]/gu, '\\$&');
+    const pattern = foldedPattern(q);
+    if (pattern === '') return ok([]);
     try {
-      // `core.territories.name` is NOT loader-folded, so match the RAW query
-      // (a folded needle would miss diacritic rows), bounded, then fold both
-      // sides in TS for ranking (§15.7).
+      // `core.territories.name` is NOT loader-folded and `ilike` compares only
+      // A to Z without case, so the pattern spells the letters out; bounded,
+      // then both sides are folded in TS for ranking (§15.7).
       const rows = await db
         .selectFrom('core.territories')
         .select([...TERRITORY_COLUMNS])
         .where('privacy_class', '=', 'public')
         .where(isUatPresentationTerritory('core.territories'))
-        .where(sql<boolean>`name ilike ${'%' + escapedRaw + '%'} escape '\\'`)
+        .where(sql<boolean>`name ~ ${pattern}`)
         .limit(200)
         .execute();
       const ranked = rows

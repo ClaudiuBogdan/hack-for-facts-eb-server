@@ -614,7 +614,7 @@ const LINKS: readonly LinkSeed[] = [
     role: null,
     method: null,
     score: null,
-    status: 'rejected',
+    status: 'accepted',
     evidenceJson: 'null',
     resolver: null,
   },
@@ -626,7 +626,7 @@ const LINKS: readonly LinkSeed[] = [
     role: null,
     method: null,
     score: '1.500',
-    status: 'candidate',
+    status: 'accepted',
     evidenceJson: '[]',
     resolver: null,
   },
@@ -638,7 +638,7 @@ const LINKS: readonly LinkSeed[] = [
     role: null,
     method: null,
     score: '0.000',
-    status: 'needs_review',
+    status: 'accepted',
     evidenceJson: '"s"',
     resolver: null,
   },
@@ -662,7 +662,7 @@ const LINKS: readonly LinkSeed[] = [
     role: null,
     method: null,
     score: '0.100',
-    status: 'candidate',
+    status: 'accepted',
     evidenceJson: '{}',
     resolver: null,
   },
@@ -930,7 +930,12 @@ const seedAll = async (client: pg.Client): Promise<void> => {
   await client.query(
     `insert into justice.decision_subject_links
       (link_id, decision_id, subject_kind, subject_ref, validation_status, evidence)
-      overriding system value values (42, 10, 'company', '00012345', 'candidate', '{"private":true}')`
+      overriding system value values (42, 10, 'company', '00012345', 'accepted', '{"private":true}'),
+        -- only accepted links are served
+        (61, 9223372036854775807, 'notice', 'N 61', 'candidate', '{}'),
+        (62, 9223372036854775807, 'notice', 'N 62', 'needs_review', '{}'),
+        (63, 9223372036854775807, 'notice', 'N 63', 'rejected', '{}'),
+        (64, 9007199254740992, 'company', '00012345', 'candidate', '{}')`
   );
   for (const l of LINKS) {
     await client.query(
@@ -1868,9 +1873,9 @@ describeApi04('judicial API-04 — actual DDL, explicit throwaway database', () 
 
   // ── decision subject links (link grain, exactly one anchor) ──────────────────
 
-  describe('decision subject links — link grain, all kinds and statuses, exact anchors', () => {
+  describe('decision subject links — link grain, all kinds, accepted only, exact anchors', () => {
     it(
-      'by decision: every stored link row (all five kinds, four statuses), native link_id DESC, stored JSON/score text',
+      'by decision: every accepted link row (all five kinds), native link_id DESC, stored JSON/score text',
       each(async (reader) => {
         const r = await rest(reader, `/decisions/${D.max}/subject-links`);
         expect(r.body).toEqual({
@@ -1898,7 +1903,20 @@ describeApi04('judicial API-04 — actual DDL, explicit throwaway database', () 
           reader,
           `/decisions/${D.max}/subject-links?validationStatus=accepted`
         );
-        expect(ids(accepted.body['data'] as unknown[], 'linkId')).toEqual([L.max, L.min]);
+        expect(ids(accepted.body['data'] as unknown[], 'linkId')).toEqual([
+          L.max,
+          L.p53plus1,
+          L.zero,
+          L.minusOne,
+          L.min,
+        ]);
+        for (const status of ['candidate', 'needs_review', 'rejected']) {
+          const none = await rest(
+            reader,
+            `/decisions/${D.max}/subject-links?validationStatus=${status}`
+          );
+          expect(none.body).toMatchObject({ ok: true, data: [] });
+        }
       })
     );
 

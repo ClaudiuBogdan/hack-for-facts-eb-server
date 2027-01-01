@@ -27,7 +27,12 @@ if (!concurrencyMode && testCase === undefined) {
   throw new Error('performance case disappeared');
 }
 
-const config = loadRedesignConfig(process.env);
+// The corpus measures the legacy reads too, which are off by default.
+const config = loadRedesignConfig({
+  PROCUREMENT_LEGACY_ENABLED: 'true',
+  PROCUREMENT_LEGACY_DA_LIST_ENABLED: 'true',
+  ...process.env,
+});
 const built = await buildRedesignApp({
   kernelConfig: config.kernel,
   procurement: config.procurement,

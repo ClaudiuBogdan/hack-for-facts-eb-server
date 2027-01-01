@@ -678,7 +678,7 @@ describe('the global search reads only the access mirror while its database driv
     const result = (await makeGlobalSearch(deps, { q: 'x' }))._unsafeUnwrap();
     expect((await confirmGlobalSearchServed(deps, result))._unsafeUnwrapErr()).toEqual({
       type: 'ServiceUnavailable',
-      message: 'the access of the served identities could not be rechecked; retry',
+      message: 'the search results could not be confirmed; retry',
     });
     expect(confirmRegistryScope).not.toHaveBeenCalled();
   });

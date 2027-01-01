@@ -54,11 +54,12 @@ import {
   withPagingDenialFormatter,
 } from './paging-guard.js';
 import { PAGED_SURFACES } from './paging-registry.js';
-import { publicHealthReport, publicServiceStatus } from './public-health.js';
+import { publicHealthReport, publicPoolStatus } from './public-health.js';
 import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signals.js';
 import { registerUserStoreRoutes } from './user-store-routes.js';
 import { isTrustedHttpsOrigin } from '../common/utils/trusted-https-origin.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
+import { makePoolCheck } from '../infra/database/readiness.js';
 import {
   makeGraphQLErrorFormatter,
   makeGraphQLValidationRules,
@@ -75,6 +76,7 @@ import {
   makeBudgetRepo,
   makeBudgetMapRepo,
   makeNativeBudgetFactors,
+  makeNativeExchangeRates,
   makeNativeMapPopulation,
   type BudgetMapPopulationSource,
   makeFactorSetSource,
@@ -229,7 +231,7 @@ export interface BuildRedesignAppDeps {
   /** Legal search engine connection, validated by the entrypoint. */
   readonly legalSearch?: LegalSearchComposition;
   readonly parliamentSearch?: ParliamentSearchComposition;
-  /** LEGAL_SOURCE: 'legacy' (default) or 'v2' (legal_v2 + the bridge from legal). */
+  /** LEGAL_SOURCE: 'v2' (legal_v2 + the bridge from legal; the setting's default) or 'legacy'. */
   readonly legalSource?: 'legacy' | 'v2';
   /**
    * The companies analytics reader (dedicated ClickHouse user and database),
@@ -252,7 +254,7 @@ export interface BuildRedesignAppDeps {
   readonly authProvider?: AuthProvider;
   readonly mcpOAuth?: McpOAuth;
   /**
-   * Paging access (owner decision, 1 Dec 2026; env PAGING_AUTH_ENFORCED, off by default): an
+   * Paging access (owner decision, 1 Dec 2026; env PAGING_AUTH_ENFORCED, on by default): an
    * anonymous caller reads only the first page of a gated list, at most 100 rows. Needs
    * `authProvider`; on without it the surface refuses to start. Off, nothing of it is installed.
    */
@@ -358,8 +360,19 @@ const SHARED_DEFAULT_MODULES = [
   'ins-native',
 ] as const;
 
+/**
+ * How long an unused connection is kept: just above the hour for which the proxies in front keep
+ * theirs, so that they close first. If their hour is raised, this goes above it.
+ */
+const KEEP_ALIVE_MS = 3_700_000;
+
+const READY_PATH = '/api/v1/ready';
+/** How long the traffic gate waits for an answer of the purchases' or the user-data pool. */
+const POOL_CHECK_LIMIT_MS = 3_000;
+
 export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<RedesignApp> => {
   const app = fastifyLib({
+    keepAliveTimeout: KEEP_ALIVE_MS,
     logger: { level: deps.logLevel ?? 'info' },
     disableRequestLogging: true,
     // A URL the router cannot decode is answered outside the hooks: never echo it (CNP mask),
@@ -371,6 +384,11 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
     // by `callerAddress`.
     trustProxy: fastifyTrustProxy(deps.trustProxy),
   });
+  // A connection whose last request ends during the shutdown is not kept: it would hold it up.
+  app.addHook('preClose', (done) => {
+    app.server.keepAliveTimeout = 1;
+    done();
+  });
   // Paging access (PAGING_AUTH_ENFORCED): the REST gates and the cache headers go on every route,
   // the usage signals' own included, so this route hook comes first. It adds no request hook.
   if (deps.pagingAuthEnforced === true) installPagingRoutes(app, deps.authProvider);
@@ -379,7 +397,9 @@ export const buildRedesignApp = async (deps: BuildRedesignAppDeps): Promise<Rede
   // from a request hook).
   registerUsageSignals(app);
 
-  app.addHook('onResponse', async (_request, reply) => {
+  app.addHook('onResponse', async (request, reply) => {
+    // Readiness failures are logged separately.
+    if (reply.statusCode === 503 && request.routeOptions.url === READY_PATH) return;
     if (reply.statusCode >= 500 && reply.statusCode <= 599) {
       app.log.error({ event: 'transparenta.http.5xx' }, 'HTTP server error');
     }
@@ -622,6 +642,12 @@ export const registerRedesignSurface = async (
     // Verify required tombstone storage before registering the deletion receiver.
     await userDb.selectFrom('userdataanonymizationaudit').select('user_id_hash').limit(0).execute();
   }
+  const userDataReady =
+    deps.userData === undefined ? undefined : makePoolCheck(deps.userData.db, POOL_CHECK_LIMIT_MS);
+  const procurementDbReady =
+    deps.kernelConfig.procurementDatabaseUrl === undefined
+      ? undefined
+      : makePoolCheck(kernel.procurementDb, POOL_CHECK_LIMIT_MS);
   const procurementDbHealth =
     deps.kernelConfig.procurementDatabaseUrl === undefined
       ? undefined
@@ -726,11 +752,17 @@ export const registerRedesignSurface = async (
     eurostatRoutes = eurostat.restPlugin;
   }
 
+  // The pinned factor set, admitted only while its promotion is recorded (the legacy pin
+  // below deliberately reads without the promotion requirement).
+  const nativeBudgetFactors = makeNativeBudgetFactors(
+    makeFactorSetReader(kernel.db, { requirePromotion: true })
+  );
   if (enabledModules.includes('pnrr')) {
     const pnrr = makePnrrModule({
       db: kernel.db,
       registry: kernel.contributors,
       naturalPersonForms: kernel.naturalPersonForms,
+      exchangeRates: makeNativeExchangeRates(nativeBudgetFactors),
       ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
     });
     kernel.contributors.register(pnrr.contributor);
@@ -779,6 +811,7 @@ export const registerRedesignSurface = async (
   // budget denominators. INS context uses the full canonical
   // geographic anchor, including county/NUTS level.
   let createInsSession: (() => InsReadSession) | undefined;
+  let createInsOperationSession: (() => InsReadSession) | undefined;
   let insPopulation: AnnualPopulationPort | undefined;
   if (enabledModules.includes('ins-native')) {
     const insNative = makeInsNativeModule({
@@ -787,6 +820,7 @@ export const registerRedesignSurface = async (
       territoryForCui: (cui) => kernel.identityRepo.territoryForCui(cui),
     });
     createInsSession = insNative.createReadSession;
+    createInsOperationSession = insNative.createOperationSession;
     insPopulation = makeCuratedAnnualPopulationPort(kernel.db);
     moduleSlices.push(annualPopulationGraphql);
     moduleResolvers.push(annualPopulationResolvers(insPopulation));
@@ -797,11 +831,6 @@ export const registerRedesignSurface = async (
     moduleMcpResources.push(...insNative.mcpResources);
     sitemapSources.push(...insNative.sitemapSources);
   }
-  // Factor set 2, admitted only while its promotion is recorded (the legacy pin
-  // below deliberately reads without the promotion requirement).
-  const nativeBudgetFactors = makeNativeBudgetFactors(
-    makeFactorSetReader(kernel.db, { requirePromotion: true })
-  );
   if (enabledModules.includes('budget')) {
     // The kernel build serves budget ONLY with the native composition: exact-
     // year population through the shared port and the promoted factor set. A
@@ -1011,6 +1040,7 @@ ${DATASETS_LIST_TYPEDEFS}`,
         analytics: { clickhouse: deps.companiesAnalytics.clickhouse, logger: app.log },
       }),
       sitemapShare: companiesShare,
+      logger: app.log,
     });
     // In-flight analytics reads are aborted when the owning scope closes.
     app.addHook('onClose', (_instance, done) => {
@@ -1209,9 +1239,9 @@ ${DATASETS_LIST_TYPEDEFS}`,
       ? undefined
       : makeGraphQLContext({ authProvider: deps.authProvider });
   const insLifecycle =
-    createInsSession === undefined
+    createInsOperationSession === undefined
       ? undefined
-      : makeInsGraphqlLifecycle(app, createInsSession, authContext);
+      : makeInsGraphqlLifecycle(app, createInsOperationSession, authContext);
   // Every request also carries its own owning-result guard: resolvers of
   // guarded facts register final decisions that run once execution settled.
   const graphqlContext = withOwningResultGuard(insLifecycle?.context ?? authContext);
@@ -1443,22 +1473,34 @@ ${DATASETS_LIST_TYPEDEFS}`,
     return reply.code(200).send({ ...publicReport, ...dependencies });
   });
 
-  app.get('/api/v1/ready', { logLevel: 'silent' }, async (_request, reply) => {
-    const [postgres, dependencies] = await Promise.all([
-      kernel.servingDatabaseHealth(),
-      configuredDependencyHealth(),
+  app.get(READY_PATH, { logLevel: 'silent' }, async (_request, reply) => {
+    const [postgres, userDatabase, procurementDatabase, queueRedis] = await Promise.all([
+      kernel.servingDatabaseReady(),
+      userDataReady?.(),
+      procurementDbReady?.(),
+      queueRedisHealth?.check(),
     ]);
-    const ready =
-      postgres.status === 'ok' &&
-      Object.values(dependencies).every((dependency) => dependency.status === 'healthy');
+    const pools = {
+      postgres,
+      ...(userDatabase !== undefined && { userDatabase }),
+      ...(procurementDatabase !== undefined && { procurementDatabase }),
+    };
+    // The queue carries background work: pages are served without it, so its state is only shown.
+    const ready = Object.values(pools).every((pool) => pool.ok);
+    if (!ready) app.log.warn({ event: 'ready_failed', ...pools }, 'Readiness check failed');
+    const { ok: answers, ms: latencyMs, reason } = postgres;
     return reply
       .header('Cache-Control', 'no-store')
       .code(ready ? 200 : 503)
       .send({
         ready,
         overall: ready ? 'healthy' : 'degraded',
-        postgres: publicServiceStatus(postgres),
-        ...dependencies,
+        postgres: answers ? { status: 'ok', latencyMs } : { status: 'error', latencyMs, reason },
+        ...(userDatabase !== undefined && { userDatabase: publicPoolStatus(userDatabase) }),
+        ...(procurementDatabase !== undefined && {
+          procurementDatabase: publicPoolStatus(procurementDatabase),
+        }),
+        ...(queueRedis !== undefined && { queueRedis }),
       });
   });
 

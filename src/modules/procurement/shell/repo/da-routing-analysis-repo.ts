@@ -33,6 +33,9 @@ import type { ActiveGeneration, AnalysisRepo, GrainSource } from '../../core/por
 const DA = 'direct_acquisition';
 const CONTRACT = 'contract';
 
+/** How long a running look-up of the current release may be joined: one that hangs holds nobody up. */
+const JOIN_MS = 1_000;
+
 const CA_UNAVAILABLE_NOTE = 'contract awards are unavailable: the money build could not be read';
 const DA_UNAVAILABLE_NOTE =
   'direct acquisitions (release 1) are unavailable: their publication could not be read';
@@ -47,7 +50,8 @@ export const makeDaRoutingAnalysisRepo = (
   base: AnalysisRepo,
   da: DaV3AnalysisSource | undefined,
   logger?: Logger,
-  ca?: CaMoneyAnalysisSource
+  ca?: CaMoneyAnalysisSource,
+  now: () => number = () => performance.now()
 ): AnalysisRepo => {
   /** Build ids the routed sources issued; their basis coverage is empty (no estimate is served). */
   const ownBuilds = new Set<string>();
@@ -80,7 +84,7 @@ export const makeDaRoutingAnalysisRepo = (
     coverage: [],
   });
 
-  const activeGeneration: AnalysisRepo['activeGeneration'] = async () => {
+  const readGeneration: AnalysisRepo['activeGeneration'] = async () => {
     const [baseR, daGen, caGen] = await Promise.all([
       base.activeGeneration(),
       resolve(da === undefined ? undefined : () => da.generation(), 'direct-acquisition'),
@@ -138,6 +142,25 @@ export const makeDaRoutingAnalysisRepo = (
       capabilities: { ...baseGen.capabilities, ...routed },
       grainSources,
     });
+  };
+
+  /**
+   * Figures asked at the same moment share one look-up: it takes three visits to the database, and a
+   * question can hold many figures. Nothing is kept once it has ended. A read of purchases still
+   * checks the release in its own snapshot and after it, and a read that can name a supplier still
+   * checks the list of the suppliers that may be named before and after.
+   */
+  let running: { since: number; read: ReturnType<AnalysisRepo['activeGeneration']> } | null = null;
+  const activeGeneration: AnalysisRepo['activeGeneration'] = () => {
+    if (running !== null && now() - running.since < JOIN_MS) return running.read;
+    const own = { since: now(), read: readGeneration() };
+    running = own;
+    own.read
+      .finally(() => {
+        if (running === own) running = null;
+      })
+      .catch(() => undefined);
+    return own.read;
   };
 
   const isDa = (grain: AnalysisGrain): boolean => grain === DA && da !== undefined;

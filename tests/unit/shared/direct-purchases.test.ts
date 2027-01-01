@@ -207,6 +207,30 @@ describe('withDirectPurchases', () => {
     expect(asked).toEqual(['through', 'yearsOf in']);
   });
 
+  it("keeps the day of the commitments' list beside the purchases, and asks for it only when asked", async () => {
+    const asked: unknown[] = [];
+    const inner = table();
+    const { port } = directPurchasesOf({ received: { [SUPPLIER]: YEARS } });
+    const flows = withDirectPurchases(
+      {
+        ...inner,
+        getIncomingMoney: async (cui, limit, options) => {
+          asked.push(options);
+          const read = await inner.getIncomingMoney(cui, limit, options);
+          return read.map((money) => ({ ...money, commitmentsAsOf: '2026-03-01' }));
+        },
+      },
+      port,
+      async () => NAMES
+    );
+    const options = { commitmentsDay: true };
+    const money = (await flows.getIncomingMoney(SUPPLIER, 50, options))._unsafeUnwrap();
+    expect(money.commitmentsAsOf).toBe('2026-03-01');
+    expect(money.directPurchasesThrough).toBe(PURCHASES_THROUGH);
+    await flows.getIncomingMoney(SUPPLIER, 50);
+    expect(asked).toEqual([options, undefined]);
+  });
+
   it('reads no buyers when only the totals are asked', async () => {
     const { flows, asked } = world();
     const money = await flows.getIncomingMoney(SUPPLIER, 50, { omitTopPayers: true });

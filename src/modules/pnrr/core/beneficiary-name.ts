@@ -86,11 +86,11 @@ export const titleOfUncodedPerson = (
     : { contractTitle: null, contractTitleWithheld: 'privacy' };
 
 const WORD = /\p{L}[\p{L}\p{M}]*/gu;
+/** Hidden words that a hyphen or an apostrophe joins. */
+const JOINED_PARTS = /(?<![\p{L}\p{M}])(\p{L}\*{3})(?:[-\u2010\u2011'\u2019]\p{L}\*{3})+/gu;
 
 /** The kernel's mask, as the title of a contract needs it. */
 export interface RepeatedNameMask {
-  /** The name as served; null when it has only short words. */
-  readonly name: (name: string) => string | null;
   /** A word as the mask shows it in the given name. */
   readonly word: (word: string, name: string) => string;
   /** A word of the given name that names no one: of a legal form, or of what a practice is. */
@@ -129,7 +129,11 @@ const NAME_WORDS = 4;
  * The words of a title that are hidden by their place, as their numbers: the capitalised ones after a
  * marker, until a joining word, a comma, a bracket or a word in small letters.
  */
-const hiddenByPlace = (title: string, stays: (word: string) => boolean): ReadonlySet<number> => {
+const hiddenByPlace = (
+  title: string,
+  stays: (word: string) => boolean,
+  persons: ReadonlySet<string>
+): ReadonlySet<number> => {
   const named = new Set<number>();
   let left = 0;
   let index = 0;
@@ -146,7 +150,7 @@ const hiddenByPlace = (title: string, stays: (word: string) => boolean): Readonl
     if (TITLE_MARKERS.has(word) || letters.endsWith('CMI')) left = NAME_WORDS;
     else if (left === 0 || stays(word)) continue;
     else if (TITLE_BREAKS.has(word) || !/^\p{Lu}/u.test(part)) left = 0;
-    else if (word.length > 2) {
+    else if (word.length > 2 || persons.has(word)) {
       named.add(at);
       left--;
     }
@@ -230,17 +234,48 @@ export function maskRepeatedBeneficiaryName(
   const named =
     places === undefined
       ? new Set<number>()
-      : hiddenByPlace(text, (word) => shown.has(word) || saysWhatItIs(word));
+      : hiddenByPlace(text, (word) => shown.has(word) || saysWhatItIs(word), persons);
 
-  // A name of only short words has no masked form: its words are hidden whole.
-  const maskWord = mask.name(name) === null ? () => '***' : (word: string) => mask.word(word, name);
-  let index = 0;
-  return text.replace(WORD, (word) => {
-    const current = index++;
-    const folded = fold(word);
-    if (named.has(current)) return maskWord(word);
-    if (!persons.has(folded) || (practice && folded === 'DR')) return word;
-    const beside = isHit(folded) && (besideName(current, -1) || besideName(current, 1));
-    return fullName || beside || (practice && folded.length > 3) ? maskWord(word) : word;
+  /** Short or joining: part of the name only when it is written with a capital beside a hidden word. */
+  const isSmall = (word: string): boolean => word.length <= 2 || JOINING_WORDS.has(word);
+  const written = [...text.matchAll(WORD)];
+  const isCapital = (at: number): boolean =>
+    /^\p{Lu}/u.test(written[at]?.[0] ?? '') && !(practice && titleWords[at] === 'DR');
+  /** Only a hyphen or an apostrophe stands between a word and the one before it. */
+  const isJoined = (at: number): boolean => {
+    const [last, word] = [written[at - 1], written[at]];
+    if (last === undefined || word === undefined) return false;
+    return /^[-\u2010\u2011'\u2019]$/u.test(text.slice(last.index + last[0].length, word.index));
+  };
+  const hidden = titleWords.map((word, at) => {
+    if (named.has(at)) return true;
+    if (!persons.has(word)) return false;
+    // A name of only small words has no longer one to stand beside: hidden wherever they stand, even
+    // where one is an ordinary word.
+    if (isSmall(word)) return fullName && longer.length === 0;
+    if (fullName || (practice && word.length > 3)) return true;
+    return besideName(at, -1) || besideName(at, 1);
   });
+  /** One way through the title: `beside` is whether the last word of the name was hidden. */
+  const hideSmall = (step: 1 | -1): void => {
+    let beside = false;
+    for (let at = step === 1 ? 0 : hidden.length - 1; hidden[at] !== undefined; at += step) {
+      const word = titleWords[at] ?? '';
+      const meant = isCapital(at) || isJoined(step === 1 ? at : at + 1);
+      if (beside && persons.has(word) && isSmall(word) && meant) hidden[at] = true;
+      // A word that stays whole in the name (`QASTOR DE QU`) does not part the two beside it.
+      if (hidden[at] === true || !(JOINING_WORDS.has(word) && whole.has(word))) {
+        beside = hidden[at] === true;
+      }
+    }
+  };
+  hideSmall(1);
+  hideSmall(-1);
+
+  let index = 0;
+  const masked = text.replace(WORD, (word) =>
+    hidden[index++] === true ? mask.word(word, name) : word
+  );
+  // The parts of one word (`QA-XI`) show one letter, as the word does in the name.
+  return masked.replace(JOINED_PARTS, '$1');
 }

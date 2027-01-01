@@ -291,7 +291,7 @@ describe('companies analytics labels', () => {
     )._unsafeUnwrap();
     // The third name is digits only: the mask leaves nothing, so the code has no label.
     expect([...names.entries()]).toEqual([
-      ['9921001', 'TE*****U FI***V PFA'],
+      ['9921001', 'T*** F*** PFA'],
       ['9921004', 'ALFA TEST SRL'],
     ]);
 

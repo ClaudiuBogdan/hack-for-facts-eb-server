@@ -48,6 +48,7 @@ import {
   getRecentChanges,
   resolveLegalFilters,
   searchLegal,
+  statedRepeal,
   type LegalSearchDeps,
   type ResolveLegalFiltersDeps,
 } from '../../core/usecases.js';
@@ -181,7 +182,7 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
     name: 'get_legal_act',
     title: 'Legal act details',
     description:
-      'One act by numeric ID, exact unique citation (Legea 227/2015 or Law 227/2015), or common name such as codul rutier. Includes status evidence, canonical document, AI summary, aliases and incoming amendment references. Several references can come from one act. Ambiguous citations return candidate IDs.',
+      'One act by numeric ID, exact unique citation (Legea 227/2015 or Law 227/2015), or common name such as codul rutier. HG names a decision of the Government alone. Includes status evidence, canonical document, AI summary, aliases and incoming amendment references. Several references can come from one act. Ambiguous citations return candidate IDs.',
     inputShape: getLegalActInput,
     async handler(args): Promise<McpToolOutput> {
       const ref = refOf(args);
@@ -438,7 +439,8 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           query: ref,
           summary: 'No matching act.',
         };
-      if (act.bridged === false) {
+      const stated = act.bridged === false ? statedRepeal(act) : null;
+      if (act.bridged === false && stated === null) {
         // Unknown, not an empty and complete history.
         return {
           ok: true,
@@ -461,10 +463,12 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
         query: ref,
         link: events.length > 0 ? `${actLink(act.actId)}#act-timeline-heading` : actLink(act.actId),
         items: events,
-        meta: { complete },
+        meta: { complete, ...(stated !== null && { known: false }) },
         summary:
-          `${act.displayCitation}: ${n(events.length)} events from ${first} to ${last}.` +
-          (complete ? '' : ' The timeline reached its bound and is incomplete.'),
+          stated !== null
+            ? `${act.displayCitation}: repealed from ${stated.from}; the rest of its timeline is unknown (${unknownWhy(act)}).`
+            : `${act.displayCitation}: ${n(events.length)} events from ${first} to ${last}.` +
+              (complete ? '' : ' The timeline reached its bound and is incomplete.'),
       };
     },
   };

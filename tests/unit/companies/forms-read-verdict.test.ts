@@ -45,13 +45,13 @@ import type { NaturalPersonFormRepo } from '@/modules/shared/core/ports.js';
 
 const CODE = '9921020';
 const STORED = 'TESTESCU FICTIV PFA';
-const MASKED = 'TE*****U FI***V PFA';
+const MASKED = 'T*** F*** PFA';
 const STORED_FISCAL = 'TESTESCU FICTIV PERSOANA FIZICA AUTORIZATA';
 /** A name the pinned edition observed for the code, and one the edition before it did. */
 const STORED_OBSERVED = 'TESTESCU OBSERVAT PFA';
-const MASKED_OBSERVED = 'TE*****U OB*****T PFA';
+const MASKED_OBSERVED = 'T*** O*** PFA';
 const STORED_EARLIER = 'TESTESCU ANTERIOR PFA';
-const MASKED_EARLIER = 'TE*****U AN*****R PFA';
+const MASKED_EARLIER = 'T*** A*** PFA';
 const REFUSAL = 'the registry forms of the served names could not be read';
 
 /** One row that satisfies the mapper of every statement over the directory. */
@@ -247,7 +247,7 @@ const READS: readonly (readonly [string, Read, readonly (readonly [string, strin
   [
     'resolveByName',
     (db, forms) =>
-      makeCompaniesRepo(db, forms).resolveByName('testescu', 8, meiliDown, PUBLISHED_SCOPE),
+      makeCompaniesRepo(db, forms).resolveByName('testescu fictiv', 8, meiliDown, PUBLISHED_SCOPE),
     [[STORED, MASKED]],
   ],
   [

@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 import {
   daPurchaseTotals,
   getDaPurchase,
+  listDaPurchaseRows,
   listDaPurchases,
   type DaReleaseDeps,
 } from '@/modules/procurement/core/da-release-usecases.js';
@@ -579,6 +580,91 @@ describe('after the public views and the pending columns exist, under the approv
     ]);
     expect(JSON.stringify(bySupplier)).not.toContain(SECRET);
     expect(bySupplier.groups[0]?.party?.name).toBe(COMPANY_REGISTRY_NAME);
+  });
+
+  it('refuses a read when a right is taken away between its opening and its end', async () => {
+    if (db === undefined) throw new Error('no database');
+    const owner = db;
+    const read = (during: () => Promise<unknown>) =>
+      deps().repo.snapshot(
+        async (opened) => {
+          const page = await opened.listPurchases({
+            sort: 'finalizationDesc',
+            filter: { supplierFiscalCode: COMPANY.fiscalCode ?? '' },
+            page: 1,
+            pageSize: 5,
+          });
+          expect(page._unsafeUnwrap().rows.length).toBeGreaterThan(0);
+          await during();
+          return page;
+        },
+        { settle: true }
+      );
+    expect((await read(async () => undefined)).isOk()).toBe(true);
+    for (const table of ['supplier_disclosure', 'supplier_names_public']) {
+      const relation = sql.table(`procurement_v3.${table}`);
+      try {
+        const refused = await read(() =>
+          sql`revoke select on ${relation} from procurement_api_read`.execute(owner)
+        );
+        expect(refused._unsafeUnwrapErr(), table).toMatchObject({
+          type: 'ServiceUnavailable',
+          reason: 'not_readable',
+        });
+        // The next read finds the right gone at its opening: the supplier is withheld.
+        const next = await listDaPurchases(deps(), {
+          ...ALL,
+          filter: { supplierFiscalCode: COMPANY.fiscalCode ?? '' },
+        });
+        expect(next._unsafeUnwrap().items, table).toEqual([]);
+      } finally {
+        await sql`grant select on ${relation} to procurement_api_read`.execute(owner);
+      }
+    }
+    expect((await read(async () => undefined)).isOk()).toBe(true);
+  });
+
+  it('answers every code alike when a right is taken away between the opening and the look-up', async () => {
+    if (db === undefined) throw new Error('no database');
+    const owner = db;
+    const CODES = [COMPANY.fiscalCode ?? '', SOLE_TRADER.fiscalCode ?? '', '9999999'];
+    const buyerFiscalCode = PURCHASES[0]?.buyer?.fiscalCode ?? '';
+    for (const table of ['da_parties_public', 'supplier_names_public']) {
+      const relation = sql.table(`procurement_v3.${table}`);
+      const answers: unknown[] = [];
+      for (const supplierFiscalCode of CODES)
+        for (const filter of [{ supplierFiscalCode }, { supplierFiscalCode, buyerFiscalCode }])
+          try {
+            const read = await deps().repo.snapshot(
+              async (opened) => {
+                await sql`revoke select on ${relation} from procurement_api_read`.execute(owner);
+                return opened.listPurchases({
+                  sort: 'finalizationDesc',
+                  filter,
+                  page: 1,
+                  pageSize: 5,
+                });
+              },
+              { settle: true }
+            );
+            answers.push(read._unsafeUnwrapErr());
+          } finally {
+            await sql`grant select on ${relation} to procurement_api_read`.execute(owner);
+          }
+      expect(answers).toHaveLength(6);
+      for (const answer of answers) expect(answer, table).toEqual(answers[0]);
+      expect(answers[0], table).toMatchObject({
+        type: 'ServiceUnavailable',
+        message: expect.stringContaining('repeat the request') as unknown,
+      });
+    }
+    // Withheld and unknown stay the same answer with every right in place, too.
+    const [withheld, unknown] = await Promise.all(
+      CODES.slice(1).map((supplierFiscalCode) =>
+        listDaPurchases(deps(), { ...ALL, filter: { supplierFiscalCode } })
+      )
+    );
+    expect(withheld?._unsafeUnwrap()).toEqual(unknown?._unsafeUnwrap());
   });
 });
 
@@ -1394,7 +1480,8 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         ('archive', 'buyer', 'buyer-arch', ${buyerCode}, 'valid'),
         ('archive', 'supplier', 'sup-arch', ${companyCode}, 'valid'),
         ('third', 'buyer', 'buyer-third', ${buyerCode}, 'valid'),
-        (${SOURCE}, 'supplier', 'sup-alt', ${companyCode}, 'valid')`.execute(owner);
+        (${SOURCE}, 'supplier', 'sup-alt', ${companyCode}, 'valid'),
+        ('archive', 'supplier', 'sup-alt', ${companyCode}, 'valid')`.execute(owner);
     // Volume: the company as a national supplier (12,000 purchases over 1,200 other buyers), 40
     // dated and 12 undated purchases of the pair, the cross-source rows, and the platform's two
     // party-day indexes.
@@ -1421,10 +1508,20 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         ('x-sup-alt', ${SOURCE}, 'x-sup-alt', 'DA-X-SUP-ALT', 'accepted', true, 10, date '2025-02-07', ${buyer.portalPartyId}, 'sup-alt')`.execute(
       owner
     );
+    // An id the company keeps in both sources: many newer purchases in the main one, a few old ones
+    // in the archive.
+    await sql`insert into procurement_v3.da_purchases
+        (purchase_id, source_name, native_id, code, outcome, counted, counted_value, finalization_day,
+         buyer_party_id, supplier_party_id)
+      select 'alt' || g, case when g <= 4 then 'archive' else ${SOURCE} end, 'alt-' || g, 'DA-ALT-' || g,
+        'accepted', true, g, case when g <= 4 then date '2019-01-01' + g else date '2024-06-01' + g % 500 end,
+        'vb-' || g % 1200, 'sup-alt'
+      from generate_series(1, 6000) g`.execute(owner);
+    // The platform's indexes: neither holds the source.
     await sql`create index da_purchases_buyer_day_idx on procurement_v3.da_purchases
-      (source_name, buyer_party_id, finalization_day)`.execute(owner);
+      (buyer_party_id, finalization_day)`.execute(owner);
     await sql`create index da_purchases_supplier_day_idx on procurement_v3.da_purchases
-      (source_name, supplier_party_id, finalization_day)`.execute(owner);
+      (supplier_party_id, finalization_day)`.execute(owner);
     await sql`analyze procurement_v3.da_purchases`.execute(owner);
     // The month rollup an earlier test built predates these rows: it is marked stale, so supplier
     // totals here read the purchases (by resolved ids), as the platform's marker would say.
@@ -1765,10 +1862,84 @@ describe('a buyer x supplier pair reads by resolved party ids', () => {
         s.sql.includes('from "procurement_v3"."da_purchases" p')
       );
       expect(supplierStatements.length).toBeGreaterThanOrEqual(3);
-      for (const s of supplierStatements) {
-        expect(s.sql).toContain('"p"."supplier_party_id" = any(');
+      for (const s of supplierStatements)
         expect(s.sql).not.toContain('in (select pp.source_name, pp.portal_party_id');
+
+      // Oldest first too, across the end of the dated purchases (12 of the supplier's have no day).
+      const oldest = (
+        await sql<{
+          id: string;
+        }>`select p.purchase_id as id ${supplierScope(sql`p.outcome = 'refused'`)}
+          order by p.finalization_day asc nulls last, p.purchase_id asc`.execute(logged)
+      ).rows.map((row) => row.id);
+      const refused = { supplierFiscalCode: companyCode, outcomes: ['refused' as const] };
+      for (const page of [1, 3, Math.floor(oldest.length / 50), Math.ceil(oldest.length / 50)]) {
+        const answer = (
+          await listDaPurchases(api(), {
+            filter: refused,
+            sort: 'finalizationAsc',
+            page,
+            pageSize: 50,
+          })
+        )._unsafeUnwrap();
+        expect([page, answer.items.map((item) => item.purchaseId)]).toEqual([
+          page,
+          oldest.slice((page - 1) * 50, page * 50),
+        ]);
       }
+
+      // A page reads a few rows of each of the supplier's ids, not its thousands of purchases.
+      for (const sort of ['finalizationDesc', 'finalizationAsc'] as const) {
+        statements.length = 0;
+        await listDaPurchases(api(), {
+          filter: { supplierFiscalCode: companyCode, outcomes: ['accepted'] },
+          sort,
+          page: 1,
+          pageSize: 5,
+        });
+        const pageStatement = statements.find((s) => s.sql.includes('p.purchase_id, p.native_id'));
+        if (pageStatement === undefined) throw new Error('no page statement');
+        const ran = await logged.executeQuery<Record<string, unknown>>(
+          CompiledQuery.raw(`explain (analyze, format json) ${pageStatement.sql}`, [
+            ...pageStatement.parameters,
+          ])
+        );
+        let rowsRead = 0;
+        const count = (node: Readonly<Record<string, unknown>>): void => {
+          if (node['Relation Name'] === 'da_purchases')
+            rowsRead +=
+              (Number(node['Actual Rows']) + Number(node['Rows Removed by Filter'] ?? 0)) *
+              Number(node['Actual Loops']);
+          const children = node['Plans'];
+          if (Array.isArray(children))
+            for (const child of children as Readonly<Record<string, unknown>>[]) count(child);
+        };
+        count((ran.rows[0]?.['QUERY PLAN'] as { Plan: Record<string, unknown> }[])[0]?.Plan ?? {});
+        expect(rowsRead, sort).toBeGreaterThan(0);
+        expect(rowsRead, sort).toBeLessThan(300);
+      }
+
+      // Without the count: the same rows, and no statement counts them.
+      statements.length = 0;
+      const uncounted = (
+        await listDaPurchaseRows(api(), {
+          filter: { supplierFiscalCode: companyCode },
+          sort: 'finalizationDesc',
+          page: 2,
+          pageSize: 50,
+        })
+      )._unsafeUnwrap();
+      expect(statements.some((s) => s.sql.includes('as total'))).toBe(false);
+      expect(uncounted).not.toHaveProperty('total');
+      const counted = (
+        await listDaPurchases(api(), {
+          filter: { supplierFiscalCode: companyCode },
+          sort: 'finalizationDesc',
+          page: 2,
+          pageSize: 50,
+        })
+      )._unsafeUnwrap();
+      expect(counted).toMatchObject({ ...uncounted, total: 10_000, totalCapped: true });
 
       // supplier_disclosure not readable: D6 fails closed, the pair lists and totals nothing.
       await sql`revoke select on procurement_v3.supplier_disclosure from procurement_api_read`.execute(

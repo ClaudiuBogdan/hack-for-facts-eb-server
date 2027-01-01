@@ -27,6 +27,7 @@ import {
   databaseError,
   decodeCursor,
   fhashFor,
+  foldedPattern,
   invalidInput,
   isWithheldOrganizationIdentifier,
   normalizeCui,
@@ -120,8 +121,6 @@ const SORT_COLUMN: Record<string, { col: string; dir: 'asc' | 'desc' }> = {
  */
 export const publicEntitySortDir = (field: string): 'asc' | 'desc' =>
   (SORT_COLUMN[field] ?? DEFAULT_PE_SORT).dir;
-
-const escapeLike = (s: string): string => s.replace(/[%_\\]/gu, '\\$&');
 
 export const makePublicEntityRepo = (db: Db): PublicEntityRepo => {
   /**
@@ -287,14 +286,14 @@ export const makePublicEntityRepo = (db: Db): PublicEntityRepo => {
     limit: number
   ): Promise<Result<readonly ReferencePublicEntityCard[], ApiError>> => {
     const needle = q.trim();
-    if (needle === '') return ok([]);
+    const pattern = foldedPattern(q);
+    if (pattern === '') return ok([]);
     const capped = clampLimit(limit, 50);
-    const pattern = `%${escapeLike(needle)}%`;
     try {
       const rows = await db
         .selectFrom('core.public_entities as pe')
         .select(cardSelect())
-        .where(sql<boolean>`pe.name ilike ${pattern} escape '\\'`)
+        .where(sql<boolean>`pe.name ~ ${pattern}`)
         // similarity() ordering when pg_trgm is present; the GIN trgm index backs it.
         .orderBy(sql`similarity(pe.name, ${needle}) desc`)
         .orderBy('pe.name', 'asc')
@@ -380,9 +379,9 @@ export const makePublicEntityRepo = (db: Db): PublicEntityRepo => {
     limit: number
   ): Promise<Result<readonly ResolveHit[], ApiError>> => {
     const needle = q.trim();
-    if (needle === '') return ok([]);
+    const pattern = foldedPattern(q);
+    if (pattern === '') return ok([]);
     const capped = clampLimit(limit, 50);
-    const pattern = `%${escapeLike(needle)}%`;
     try {
       const rows = await db
         .selectFrom('core.public_entities as pe')
@@ -393,7 +392,7 @@ export const makePublicEntityRepo = (db: Db): PublicEntityRepo => {
           sql<string | null>`max(t.county_name)`.as('hint'),
           sql<number>`max(similarity(pe.name, ${needle}))`.as('score'),
         ])
-        .where(sql<boolean>`pe.name ilike ${pattern} escape '\\'`)
+        .where(sql<boolean>`pe.name ~ ${pattern}`)
         .groupBy(['pe.cui', 'pe.name'])
         .orderBy(sql`max(similarity(pe.name, ${needle})) desc`)
         .limit(capped)

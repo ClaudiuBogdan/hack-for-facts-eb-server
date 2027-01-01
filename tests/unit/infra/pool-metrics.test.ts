@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { performance } from 'node:perf_hooks';
 
-import { MeasuredPool, PoolWindow } from '@/infra/database/pool-metrics.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import { MeasuredPool, PoolWindow, type PoolMetrics } from '@/infra/database/pool-metrics.js';
+
+import type pg from 'pg';
 
 const idle = { totalCount: 3, idleCount: 3, waitingCount: 0 };
 const full = { totalCount: 3, idleCount: 0, waitingCount: 0 };
@@ -50,6 +54,51 @@ describe('PostgreSQL checkout telemetry', () => {
     expect(snapshot).toMatchObject({ failed: 3, timeouts: 1, refused: 1, acquired: 0, max_us: 0 });
     expect(JSON.stringify(snapshot)).not.toContain('private');
     expect(metrics.take(idle)).toMatchObject({ failed: 0, timeouts: 0, refused: 0 });
+  });
+
+  it('tells how long a connection was held from how long a caller waited for it', () => {
+    const metrics = new PoolWindow('procurement', 3);
+    for (let i = 0; i < 96; i += 1) metrics.held(10);
+    for (let i = 0; i < 4; i += 1) metrics.held(400);
+    const first = metrics.take(idle);
+    // The callers did not wait: only the connections were in use.
+    expect(first).toMatchObject({ acquired: 0, p99_us: 0 });
+    expect(first.held_p95_us).toBeGreaterThanOrEqual(10_000);
+    expect(first.held_p95_us).toBeLessThan(10_200);
+    expect(first.held_p99_us).toBeGreaterThanOrEqual(400_000);
+    expect(first.held_p99_us).toBeLessThan(405_000);
+    expect(metrics.take(idle)).toMatchObject({ held_p95_us: 0, held_p99_us: 0 });
+  });
+
+  it('measures every connection from its checkout to its release, whatever happened in between', () => {
+    const lines: PoolMetrics[] = [];
+    const pool = new MeasuredPool('procurement', { max: 5 }, (line) => lines.push(line));
+    const [one, two] = [{}, {}] as [pg.PoolClient, pg.PoolClient];
+    let clock = 1_000;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    try {
+      pool.emit('acquire', one);
+      clock += 40;
+      pool.emit('acquire', two);
+      clock += 60;
+      pool.emit('release', new Error('the read failed'), one);
+      // A connection that is still held is told when it comes back.
+      const first = pool.takeMetrics();
+      expect(first.held_p99_us).toBeGreaterThanOrEqual(100_000);
+      expect(first.held_p99_us).toBeLessThan(101_000);
+      clock += 140;
+      pool.emit('release', undefined, two);
+      const second = pool.takeMetrics();
+      expect(second.held_p95_us).toBeGreaterThanOrEqual(200_000);
+      expect(second.held_p95_us).toBeLessThan(202_000);
+      // Released once more without a checkout: no measure.
+      clock += 50;
+      pool.emit('release', undefined, two);
+      expect(pool.takeMetrics()).toMatchObject({ held_p95_us: 0, held_p99_us: 0 });
+    } finally {
+      now.mockRestore();
+      void pool.end();
+    }
   });
 
   it('preserves both pg error paths after shutdown', async () => {

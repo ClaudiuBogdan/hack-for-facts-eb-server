@@ -118,7 +118,8 @@ afterAll(async () => {
     await db?.destroy();
   } finally {
     try {
-      if (created) await admin.query(`drop database ${name} with (force)`);
+      // Without force: PostgreSQL waits up to five seconds for the pool's last connections to close.
+      if (created) await admin.query(`drop database ${name}`);
     } finally {
       await admin?.end();
       await container?.stop();

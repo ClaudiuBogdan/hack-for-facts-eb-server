@@ -52,6 +52,9 @@ import { fakeAnalysisRepo, generation, statsRead as fakeStats, verdict } from '.
 
 import type { AnalysisScope } from '@/modules/procurement/core/analysis-scope.js';
 
+/** The one sentence of a refusal to repeat; the cause is the log's `reason` only. */
+const REPUBLISHED = 'this answer could not be confirmed; repeat the request';
+
 const row = (over: Partial<CaMoneyRow> = {}): CaMoneyRow => ({
   valueKind: 'awarded',
   status: 'awarded',
@@ -427,7 +430,13 @@ const daGen = {
 const withDa = (
   port: CaMoneyPort,
   names: ReadonlyMap<string, { kind: string; name: string | null }>,
-  options: { withNames?: boolean; viewless?: boolean; d6?: SupplierDisclosurePort } = {}
+  options: {
+    withNames?: boolean;
+    viewless?: boolean;
+    d6?: SupplierDisclosurePort;
+    /** Runs when a look-up of the current release has ended, before any figure reads. */
+    afterLookUp?: () => void;
+  } = {}
 ) => {
   const asked: { build: string; codes: readonly string[] }[] = [];
   const notIn = () => Promise.resolve(err(serviceUnavailable('not in this test')));
@@ -468,7 +477,11 @@ const withDa = (
       analysisRepo: makeDaRoutingAnalysisRepo(
         fakeAnalysisRepo({ generation: null }).repo,
         {
-          generation: () => Promise.resolve(ok(daGen)),
+          generation: async () => {
+            await new Promise((resolve) => setImmediate(resolve));
+            options.afterLookUp?.();
+            return ok(daGen);
+          },
           statsFor: notIn,
           seriesFor: notIn,
           distinctSeriesFor: notIn,
@@ -790,7 +803,27 @@ describe('the money-build contract source', () => {
     const result = await analysisStats(deps(fake.port, moved), {
       scope: { grain: 'contract', supplierCui: PUBLIC },
     });
-    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(result._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
+  });
+
+  it('refuses a build it did not issue, with a code of its own for the log', async () => {
+    const source = makeCaMoneyAnalysisSource(fakePort().port, d6Port());
+    const gen = (await source.generation())._unsafeUnwrap();
+    if (gen === null) throw new Error('the fixture has a build');
+    const read = await source.statsFor(
+      { grain: 'contract', table: 'fact' } as never,
+      { grain: 'contract' },
+      { ...gen, buildId: '999' }
+    );
+    expect(read._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'money_build_moved',
+    });
   });
 
   it('serves the anchor series measures and abstains on distinct counts', async () => {
@@ -1198,6 +1231,9 @@ describe('contract breakdowns from the money build (slice b)', () => {
       await analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' })
     )._unsafeUnwrap()[0];
     expect(block?.meta.answerability).toBe('abstained');
+    expect(block?.meta.caveats).toContain(
+      'this supplier breakdown could not be read; try again later'
+    );
     expect(block?.buckets).toEqual([]);
     expect(fake.reads).toEqual([]);
     // The names view not readable (no registry fallback for contract rankings): abstains too.
@@ -1209,6 +1245,9 @@ describe('contract breakdowns from the money build (slice b)', () => {
       })
     )._unsafeUnwrap()[0];
     expect(noView?.meta.answerability).toBe('abstained');
+    expect(noView?.meta.caveats).toContain(
+      'this supplier breakdown could not be read; try again later'
+    );
     expect(noView?.buckets).toEqual([]);
     // A breakdown that shows no supplier code is unaffected.
     const cpv = (
@@ -1232,7 +1271,60 @@ describe('contract breakdowns from the money build (slice b)', () => {
       scope: { grain: 'contract' },
       dimension: 'supplier',
     });
-    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(result._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
+  });
+
+  describe('with one look-up of the release shared by two callers', () => {
+    const COMPANY_KEYS = keys([
+      { key: PUBLIC, keyClass: 'public', rows: 5n, withValue: 5n, sumBani: 500_000n },
+    ]);
+    const NAMES = new Map([[PUBLIC, { kind: 'company', name: 'ALFA TEST SRL' }]]);
+    const rank = (d: ReturnType<typeof withDa>['deps']) =>
+      analysisBreakdown(d, { scope: { grain: 'contract' }, dimension: 'supplier' });
+
+    it('refuses a figure of a firm and a ranking when the supplier list is published in between', async () => {
+      // The look-up sees the first publication; everything after it sees the next one.
+      const moved = d6Port([AS_OF, '2026-11-28T11:00:00.000000Z']);
+      const { deps: d } = withDa(
+        fakePort({ keyRows: COMPANY_KEYS, refs: { [PUBLIC]: '7' } }).port,
+        NAMES,
+        { d6: moved }
+      );
+      const answers = await Promise.all([
+        analysisStats(d, { scope: { grain: 'contract', supplierCui: PUBLIC } }),
+        rank(d),
+      ]);
+      for (const answer of answers) {
+        expect(answer._unsafeUnwrapErr()).toMatchObject({
+          type: 'ServiceUnavailable',
+          message: REPUBLISHED,
+        });
+      }
+    });
+
+    it('names no firm in a ranking when the right to the names is taken away in between', async () => {
+      let lookUps = 0;
+      const options: NonNullable<Parameters<typeof withDa>[2]> = {
+        afterLookUp: () => {
+          lookUps += 1;
+          options.viewless = true;
+        },
+      };
+      const { deps: d } = withDa(fakePort({ keyRows: COMPANY_KEYS }).port, NAMES, options);
+      const answers = await Promise.all([rank(d), rank(d)]);
+      expect(lookUps).toBe(1);
+      for (const answer of answers) {
+        expect(JSON.stringify(answer)).not.toContain('ALFA TEST SRL');
+        expect(JSON.stringify(answer)).not.toContain(PUBLIC);
+      }
+      // With the right in place the same ranking names it.
+      const named = withDa(fakePort({ keyRows: COMPANY_KEYS }).port, NAMES).deps;
+      expect(JSON.stringify(await rank(named))).toContain('ALFA TEST SRL');
+    });
   });
 
   it('re-checks D6 after a facets answer is assembled, whatever block read last', async () => {
@@ -1251,7 +1343,11 @@ describe('contract breakdowns from the money build (slice b)', () => {
       scope: { grain: 'contract' },
       dimensions: ['supplier', 'authority'],
     });
-    expect(result._unsafeUnwrapErr().type).toBe('ServiceUnavailable');
+    expect(result._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
   });
 
   it('ranks only keys with a record in scope, by value only when a ranked key has money', () => {
@@ -1653,7 +1749,11 @@ describe('national supplier ranking skeletons (PROC-82X4 slice 1)', () => {
     w.state.held?.release();
     w.state.held = null;
     const read = await pending;
-    expect(read._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    expect(read._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
   });
 
   it('runs at most the admitted full rankings at once, refusing as busy past the wait', async () => {
@@ -1737,8 +1837,9 @@ describe('the final names-gate check of a contract supplier answer (PROC-82X4 re
       },
       { scope: { grain: 'contract' }, dimension: 'supplier', topN: 10 }
     );
-    expect(refused._unsafeUnwrapErr()).toMatchObject({
+    expect(refused._unsafeUnwrapErr()).toEqual({
       type: 'ServiceUnavailable',
+      message: REPUBLISHED,
       reason: 'republished',
     });
     expect(JSON.stringify(refused._unsafeUnwrapErr())).not.toContain(PUBLIC);
@@ -1774,7 +1875,11 @@ describe('the final names-gate check of a contract supplier answer (PROC-82X4 re
       },
       { scope: { grain: 'contract' }, dimension: 'supplier', topN: 10 }
     );
-    expect(refused._unsafeUnwrapErr()).toMatchObject({ type: 'ServiceUnavailable' });
+    expect(refused._unsafeUnwrapErr()).toEqual({
+      type: 'ServiceUnavailable',
+      message: REPUBLISHED,
+      reason: 'supplier_list_moved',
+    });
     expect(JSON.stringify(refused._unsafeUnwrapErr())).not.toContain(PUBLIC);
   });
 });

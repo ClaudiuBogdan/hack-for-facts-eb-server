@@ -748,6 +748,19 @@ describe('decision links repo — exactly one anchor; link grain; strict identit
     expect(executed[1]?.sql).toContain('l.confidence_score::text as confidence_score');
   });
 
+  it('reads accepted links only, whatever status the caller names', async () => {
+    const { repo, executed } = decisionsRepo();
+    for (const filter of [
+      { decisionId: { eq: '7' } },
+      { decisionId: { eq: '7' }, validationStatus: { in: ['candidate'] } },
+      { subjectKind: { eq: 'company' }, subjectRef: { eq: '1' } },
+    ])
+      await repo.listSubjectLinks({ filter, page: PAGE });
+    expect(executed).toHaveLength(3);
+    for (const { sql } of executed)
+      expect(sql).toMatch(/where\s+l\.validation_status = 'accepted' and /u);
+  });
+
   it('hashes the structured anchor: colon-bearing refs cannot alias another anchor', () => {
     const a = decisionLinkCursorFhash({
       subjectKind: { eq: 'company' },

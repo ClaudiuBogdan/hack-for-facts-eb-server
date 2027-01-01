@@ -872,16 +872,28 @@ masked on every surface** — GraphQL, REST, MCP and search hits.
   person's, practices among them. A code of it is masked whatever the registry
   records, also when the registry does not have it. Either the rule or the list
   is enough. Nothing else decides it: no reading of the name itself.
-- **The mask** (`maskPersonName`): per word, the first two letters and the last,
-  one `*` for each letter between; a word of three letters shows its first and
-  last (`QAB` is served `Q*B`); a shorter word and a legal-form word (`PFA`,
-  `INTREPRINDERE INDIVIDUALA`, `SRL`, …) are kept whole, and so is a word that
-  says what a practice is (`CABINET MEDICAL`, `BIROU NOTARIAL`, …); one of these
-  that can be a surname (`NOTAR`, `AVOCAT`, …) only beside another. Every digit
-  is removed first: `AB12CD` is served `AB*D`. When no word of more than three
-  letters is masked by that, or nothing is left, no name is served, and the code
-  stands in where one is required. Procurement's views have a mask of their own in the
-  database (`procurement_v3.mask_person_name`).
+- **The mask** (`maskPersonName`): every word shows its first letter and three
+  stars, whatever its length: `QAB TESTESCU` is served `Q*** T***`. Whole stay a
+  legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, `SRL`, …), a word that
+  says what a practice is (`CABINET MEDICAL`, `BIROU NOTARIAL`, …; one of these
+  that can be a surname, `NOTAR`, `AVOCAT`, …, only beside another), and `DE`,
+  `SI`, `DR`. Every digit is removed first. When no word is hidden by that, no name
+  is served, and the code stands in where one is required. Masking a masked name
+  changes nothing. Two people can have the same masked name: tell them apart by
+  the code, never by the name. Procurement's views have the same mask in the
+  database (`procurement_v3.mask_person_name`); both are tested with one list
+  (`tests/fixtures/person-name-mask/cases.json`).
+- **Search by name** (`shared/core/person-name-search.ts`): a name that is served
+  masked is found by the whole name or by the tax code. The whole name: every word
+  that the mask hides, and no other, in any order, with or without accents and
+  hyphens; words that the mask leaves whole need not be typed. Without it the
+  entry is absent, from the matches and from their count. `maskedIdentityRepo`
+  and the companies' name search ask `asksForPerson`. The entities index holds a
+  key for these names (`name_key`, `personNameKey`): `searchEntitiesByName` asks
+  for the key beside the text, as soon as the index's control names the version of
+  its keys. Global search compares every hit of such a name once more, whatever
+  index it comes from. The index builder has the same function, tested with the same list
+  (`tests/fixtures/person-name-search/name-key.json`).
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then
@@ -946,8 +958,8 @@ masked on every surface** — GraphQL, REST, MCP and search hits.
 
 ### 15.9 Paging access — later pages of index lists need a signed-in user (owner, 1 Dec 2026)
 
-Behind `PAGING_AUTH_ENFORCED` (off by default; redesign entrypoint only, the legacy one refuses
-to start with it): an anonymous caller reads only the first page of a **gated** list, at most 100
+Behind `PAGING_AUTH_ENFORCED` (on unless `false`; redesign entrypoint only, the legacy one refuses
+to start with `true`): an anonymous caller reads only the first page of a **gated** list, at most 100
 rows. A larger requested size, or a larger implicit default, is trimmed to 100. A later page, a
 non-zero offset or any continuation token is refused with `AUTH_REQUIRED`. A signed-in caller,
 verified by the Clerk verifier, pages as before. A missing, expired or invalid token reads as
@@ -1108,7 +1120,7 @@ sitemap files.
     build fails it).
 - **Build controls:** one build at a time per pod, across all types; a request joins a waiting
   build. A pod's first builds start at its first sitemap request, after a random stagger of up to
-  90 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
+  5 seconds. A list lives 24 hours and is refreshed at 20 hours plus up to an hour of jitter, the
   old list serving until the new one is published. Each build has a 120-second deadline (the
   companies: 15 minutes), which
   every read of it races (a stalled read fails the build and frees the queue); the deadline, or the

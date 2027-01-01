@@ -11,6 +11,7 @@ import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 
 import { scalarResolvers } from './scalars.js';
 import { GRAPHQL_ERROR_CODE, type ApiError } from '../../core/errors.js';
+import { publicServiceReason } from '../../core/service-status.js';
 import {
   confirmServedFacts,
   makeEntityCore,
@@ -39,6 +40,7 @@ import type {
   FlowSummary,
   OrgIdentifier,
   SearchHitCompany,
+  ServiceStatus,
   SourcePresence,
   Territory,
 } from '../../core/types.js';
@@ -232,6 +234,10 @@ export const makeKernelResolvers = (deps: KernelResolverDeps): Record<string, un
   },
   SearchHitCompany: {
     registryState: (company: SearchHitCompany): string => company.registryState.toUpperCase(),
+  },
+
+  ServiceStatus: {
+    error: (status: ServiceStatus) => publicServiceReason(status) ?? null,
   },
 
   // Field-level resolvers — each computed lazily per-request, so a query pays

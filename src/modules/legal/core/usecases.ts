@@ -25,7 +25,7 @@ import {
   type SyntheticClient,
 } from '@/modules/shared/index.js';
 
-import { parseExactCitation } from './citation.js';
+import { namesGovernmentDecision, parseExactCitation } from './citation.js';
 import { courtRole, isCourtReport } from './court-reports.js';
 import { LEGAL_LIVE_STATUSES, toEngineFilter } from './legal-engine-filter.js';
 import { searchWithEngine } from './legal-engine-search.js';
@@ -97,6 +97,9 @@ export const listActs = (
 ): Promise<Result<LegalActPage, ApiError>> =>
   repo.listActs({ filter: args.filter, sort: SORT_DB[args.sort], dir: args.dir, page: args.page });
 
+/** Our own citation of an act says "HG" for the Government's decisions alone. */
+const isGovernmentDecision = (act: LegalAct): boolean => act.displayCitation.startsWith('HG ');
+
 /**
  * The ONE act a user-facing reference names (GraphQL `legalAct`, the MCP act,
  * links and timeline getters). An `actId` is that act. A citation names an act
@@ -107,7 +110,8 @@ export const listActs = (
  * carries constraints no key checks — issuer words ("ordinul ministrului
  * finanțelor nr. 1/2020" answered with the Health ministry's), a second citation
  * ("legea 227/2015 și legea 95/2006"), a name fragment — so its candidates are
- * listed, never chosen, even when only one is returned. The loader and ranked
+ * listed, never chosen, even when only one is returned. "HG" names its issuer: only a
+ * Government decision answers it (2,457 of 47,051 numbers of decisions have none, 2026-12-31). The loader and ranked
  * discovery keep `resolveActRef`'s deterministic best match.
  */
 export const resolveCitedAct = async (
@@ -122,7 +126,17 @@ export const resolveCitedAct = async (
   if (exact !== null) {
     const held = await repo.findActsByCitationNumber(exact, CITED_ACT_READ);
     if (held.isErr()) return err(held.error);
-    if (held.value.length > 0) return soleHolder(citation, held.value);
+    if (held.value.length > 0) {
+      if (!namesGovernmentDecision(citation)) return soleHolder(citation, held.value);
+      const government = held.value.filter(isGovernmentDecision);
+      if (government.length > 0) return soleHolder(citation, government);
+      return err(
+        invalidInput(
+          `citation «${citation}» names a Government decision, which none of its holders is — pass actId: ${listCandidates(held.value)}`,
+          'citation'
+        )
+      );
+    }
   }
   const named = await repo.findActsByAlias(citation, CITED_ACT_READ);
   if (named.isErr()) return err(named.error);
@@ -321,13 +335,24 @@ const partsNote = (parts: number): string =>
 const changeKey = (actId: string, relation: LegalRelation, day: string | null): string =>
   `${actId} ${relation} ${day ?? ''}`;
 
+/** The line of a repeal that only the act's card states. */
+const statedRepealEntry = (stated: { from: string; by: string | null }): LegalTimelineEntry => ({
+  kind: 'status_event',
+  effectiveDate: stated.from,
+  label: 'abrogare totală',
+  change: 'abrogare-totala',
+  actCitation: null,
+  parts: 0,
+  eventSource: null,
+  relatedActId: stated.by,
+  evidence: null,
+});
+
 export const getActTimeline = async (
   base: LegalRepoBase,
   graph: LegalGraphRepo,
   actId: string
 ): Promise<Result<LegalActTimeline, ApiError>> => {
-  const eventsRes = await base.getStatusEvents(actId);
-  if (eventsRes.isErr()) return err(eventsRes.error);
   // The act's own issuer and type decide whether a court reference is a report
   // (I-28). Read here, not taken from the caller's object: a partial parent
   // would class a court decision as a non-court act. Not found: nothing is
@@ -335,6 +360,13 @@ export const getActTimeline = async (
   const actRes = await base.findActById(actId);
   if (actRes.isErr()) return err(actRes.error);
   const act = actRes.value;
+  // No old record: the history is unknown, but for the repeal that the act's card states.
+  if (act?.bridged === false) {
+    const known = statedRepeal(act);
+    return ok({ entries: known === null ? [] : [statedRepealEntry(known)], complete: false });
+  }
+  const eventsRes = await base.getStatusEvents(actId);
+  if (eventsRes.isErr()) return err(eventsRes.error);
 
   // Walk every page of incoming amendment edges (199 per page: the paged repo
   // probes first+1 inside its 200-row hub guard). One page used to be the whole
@@ -364,6 +396,8 @@ export const getActTimeline = async (
   }
 
   const wholeRepeals = wholeRepealSources(act, edgesComplete ? edges : []);
+  // The day that the text gives for the whole repeal: often not the repealing act's own first day.
+  const stated = act === null ? null : statedRepeal(act);
   // One line per changing act, kind and day (LEG-BJN2). A reference whose act we do not hold
   // stays a line of its own: two of them may be two acts.
   interface Change {
@@ -386,10 +420,11 @@ export const getActTimeline = async (
     if (change === undefined) {
       const what = referenceChange(edge.relation, wholeRepeals.has(sourceAct?.actId ?? ''));
       const actCitation = sourceAct?.displayCitation ?? edge.targetRaw;
+      const day = what === 'abrogare-totala' ? (stated?.from ?? effectiveDate) : effectiveDate;
       change = {
         entry: {
           kind: 'amendment',
-          effectiveDate,
+          effectiveDate: day,
           label: `${REFERENCE_NOUNS[what] ?? what} prin ${actCitation}`,
           change: what,
           actCitation,
@@ -403,6 +438,9 @@ export const getActTimeline = async (
       };
       changes.push(change);
       if (key !== null) byKey.set(key, change);
+      // the Portal's event of the same repeal can carry either day
+      if (sourceAct !== null && day !== effectiveDate)
+        byKey.set(changeKey(sourceAct.actId, edge.relation, day), change);
     }
     if (isFragment(edge.targetFragment)) change.parts.add(edge.targetFragment ?? '');
   }
@@ -426,15 +464,21 @@ export const getActTimeline = async (
       change.event ??= e;
       continue;
     }
+    // The Portal's bare mark, without a day and an act: a held text can give both.
+    const bare =
+      e.eventSource === 'portal' &&
+      e.eventKind === 'abrogare-totala' &&
+      e.effectiveDate === null &&
+      e.sourceActId === null;
     entries.push({
       kind: 'status_event',
-      effectiveDate: e.effectiveDate,
+      effectiveDate: bare ? (stated?.from ?? null) : e.effectiveDate,
       label: EVENT_NOUNS[e.eventKind] ?? e.eventKind.replaceAll('-', ' '),
       change: e.eventKind,
       actCitation: null,
       parts: 0,
       eventSource: e.eventSource,
-      relatedActId: e.sourceActId,
+      relatedActId: bare ? (stated?.by ?? null) : e.sourceActId,
       evidence: e.evidence,
     });
   }
@@ -446,6 +490,10 @@ export const getActTimeline = async (
       eventSource: event?.eventSource ?? null,
       evidence: event?.evidence ?? null,
     });
+  }
+  // The old references and events lack the repeals of newer acts; the act's card says them.
+  if (stated !== null && !entries.some((e) => e.change === 'abrogare-totala')) {
+    entries.push(statedRepealEntry(stated));
   }
   // Stable sort by date (nulls last), then by kind for determinism.
   entries.sort((x, y) => {
@@ -896,8 +944,11 @@ export const searchLegal = async (
     ) {
       return rankedSearch(deps, query, caveats);
     }
+    // "HG 9/2022" asks for the Government's decision; other bodies' stand after it, even in force
+    const government = namesGovernmentDecision(query.q);
     const rank = (act: LegalAct): number =>
-      act.status === 'necunoscut' ? 1 : LEGAL_LIVE_STATUSES.includes(act.status) ? 0 : 2;
+      (government && !isGovernmentDecision(act) ? 3 : 0) +
+      (act.status === 'necunoscut' ? 1 : LEGAL_LIVE_STATUSES.includes(act.status) ? 0 : 2);
     const holders = found.value
       .slice(0, CITATION_CANDIDATE_LIMIT)
       .sort((a, b) => rank(a) - rank(b));

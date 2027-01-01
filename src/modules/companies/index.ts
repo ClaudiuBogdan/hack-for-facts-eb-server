@@ -30,6 +30,7 @@ import { companiesTypeDefs, anafSecondaryTypeDefs } from './shell/graphql/typede
 import { makeHubStatsProvider } from './shell/hub-stats-cache.js';
 import { makeCompanyAnalysisMcpTools } from './shell/mcp/analytics-tools.js';
 import { makeCompaniesMcpTools } from './shell/mcp/tools.js';
+import { logGuardRefusal, logRegistryUnavailable } from './shell/refusal-log.js';
 import { makeAnafSecondaryReader } from './shell/repo/anaf-secondary-links.js';
 import { makeCompaniesRepo } from './shell/repo/companies-repo.js';
 import { makeCompanySearchReader } from './shell/repo/search-contribution-sql.js';
@@ -96,6 +97,8 @@ export interface CompaniesModuleDeps {
    * builds its own, one at a time.
    */
   readonly sitemapShare?: SitemapShare | null;
+  /** Where the cause of an unavailable registry is written; the answer never says it. */
+  readonly logger?: Logger;
 }
 
 export interface CompaniesModule {
@@ -118,10 +121,12 @@ export interface CompaniesModule {
 
 export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule => {
   const searchAccess = makeDatabaseSearchAccessCache(deps.db);
+  const registryUnavailable = logRegistryUnavailable(deps.logger);
   const repo = makeCompaniesRepo(deps.db, deps.naturalPersonForms, {
     ...(deps.meiliEntitiesIndex !== undefined && {
       meiliEntitiesIndex: deps.meiliEntitiesIndex,
     }),
+    registryUnavailable,
   });
   const contributor = makeCompaniesContributor(repo);
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
@@ -154,6 +159,7 @@ export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule 
           labels: makeAnalyticsLabelSource(deps.db, deps.naturalPersonForms, analyticsDeps.logger),
           engine: makeClickhouseAnalyticsEngine(reader, analyticsDeps.clickhouse.database),
           database: analyticsDeps.clickhouse.database,
+          guardRefused: logGuardRefusal(analyticsDeps.logger),
         };
 
   const anafSecondary =
@@ -193,6 +199,7 @@ export const makeCompaniesModule = (deps: CompaniesModuleDeps): CompaniesModule 
       // '0' is the repo's probe code, which no company holds.
       ifrsReadable: async () =>
         (await repo.getIfrsFormSeries('0')).map((series) => series !== null),
+      registryUnavailable,
     }),
     searchContribution: {
       ...makeCompanySearchContribution(

@@ -14,10 +14,14 @@ export interface BatchLoader<K, V> {
   load(key: K): Promise<V>;
 }
 
-/** Build a batching loader from a batch function. Batches per microtask tick. */
+/**
+ * Build a batching loader from a batch function. Batches per microtask tick. A batch of more than
+ * `atOnce` keys is read in parts, and a part that fails leaves the others.
+ */
 export const makeBatchLoader = <V>(
   batchFn: (keys: readonly string[]) => Promise<ReadonlyMap<string, V>>,
-  missing: V
+  missing: V,
+  atOnce = Number.POSITIVE_INFINITY
 ): BatchLoader<string, V> => {
   let queue: { key: string; resolve: (v: V) => void; reject: (e: unknown) => void }[] = [];
   let scheduled = false;
@@ -27,14 +31,18 @@ export const makeBatchLoader = <V>(
     queue = [];
     scheduled = false;
     const keys = [...new Set(batch.map((b) => b.key))];
-    batchFn(keys)
-      .then((result) => {
-        for (const item of batch) item.resolve(result.get(item.key) ?? missing);
-        return undefined;
-      })
-      .catch((error: unknown) => {
-        for (const item of batch) item.reject(error);
-      });
+    for (let from = 0; from < keys.length; from += atOnce) {
+      const part = new Set(keys.slice(from, from + atOnce));
+      const waiting = batch.filter((item) => part.has(item.key));
+      batchFn([...part])
+        .then((result) => {
+          for (const item of waiting) item.resolve(result.get(item.key) ?? missing);
+          return undefined;
+        })
+        .catch((error: unknown) => {
+          for (const item of waiting) item.reject(error);
+        });
+    }
   };
 
   return {

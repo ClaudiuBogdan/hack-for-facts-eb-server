@@ -156,6 +156,22 @@ export const DATASETS = {
     },
     companions: [],
   },
+  eurostat: {
+    ro: 'Eurostat',
+    en: 'Eurostat',
+    // The source name only: a topic word shared with INS would lower the INS scores.
+    terms: 'eurostat eurostatul eurostatului',
+    packs: {
+      eurostat: [
+        'search_eurostat_datasets',
+        'describe_eurostat_dataset',
+        'list_eurostat_dimension_values',
+        'get_eurostat_series',
+        'compare_eurostat_series',
+      ],
+    },
+    companions: [],
+  },
   commitments: {
     ro: 'Angajamente bugetare',
     en: 'Commitments',

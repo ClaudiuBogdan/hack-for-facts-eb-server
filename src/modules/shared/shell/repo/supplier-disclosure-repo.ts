@@ -114,9 +114,9 @@ export const makeSupplierDisclosureRepo = (
       return await db
         .transaction()
         .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
         .execute(async (trx) => {
           onRead();
-          await sql`set transaction read only`.execute(trx);
           const present = await sql<{ release: boolean; privacy: boolean }>`
             select to_regclass(${`${SCHEMA}.da_release`}) is not null as release,
                    coalesce(
@@ -310,7 +310,7 @@ export const makeDisclosedReadRepos = (
   const supplierDisclosure = makeSupplierDisclosureRepo(disclosureDb, enforced, Date.now, log);
   // The purchase release is read with the same grant as the disclosure.
   const directPurchases = makeDirectPurchasesRepo(procurementDb);
-  const flows = withDirectPurchases(makeFlowsRepo(db), directPurchases, (cuis) =>
+  const flows = withDirectPurchases(makeFlowsRepo(db, log), directPurchases, (cuis) =>
     canonicalNames(db, cuis)
   );
   return {

@@ -111,13 +111,12 @@ export const makeBudgetDiscoveryRepo = (
   };
 
   const resolveTerritory = async (q: string, limit: number): Promise<readonly ResolveMatch[]> => {
-    const pattern = likePattern(q);
+    const pattern = foldedPattern(q);
+    if (pattern === '') return [];
     const rows = await db
       .selectFrom('core.territories as t')
       .select(['t.territorial_siruta_code', 't.name', 't.county_name', 't.county_code'])
-      .where(
-        sql<boolean>`(t.name ilike ${pattern} escape '\\' or t.county_name ilike ${pattern} escape '\\')`
-      )
+      .where(sql<boolean>`(t.name ~ ${pattern} or t.county_name ~ ${pattern})`)
       .where('t.territorial_siruta_code', 'is not', null)
       .where('t.level', 'in', ['county', 'uat', 'locality'])
       .where(

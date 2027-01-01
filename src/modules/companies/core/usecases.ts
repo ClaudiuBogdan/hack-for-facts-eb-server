@@ -32,8 +32,10 @@ import {
   type ApiError,
   type Counterparty,
   type FilterInput,
+  type FlowReadOptions,
   type FlowsRepo,
   type IncomingMoney,
+  type IsoDate,
   type FlowSummary,
   type MeiliClient,
   type OffsetParams,
@@ -423,6 +425,7 @@ export const makeCompanyRegistrationDiff = async (
 interface CompanyIncomingMoney {
   readonly publicMoney: CompanyPublicMoney | null;
   readonly directPurchaseCoverage: CompanyDirectPurchaseCoverage | null;
+  readonly pnrrCommitmentsAsOf: IsoDate | null;
 }
 
 const coverageOf = ({
@@ -442,18 +445,21 @@ const coverageOf = ({
 const readIncomingMoney = async (
   flowsRepo: FlowsRepo,
   cui: string,
-  omitTopPayers = false
+  options?: Pick<FlowReadOptions, 'omitTopPayers' | 'commitmentsDay'>
 ): Promise<Result<CompanyIncomingMoney, ApiError>> => {
   // One kernel read on one pool connection, its statements one after the other. The
   // summary + counterparty pair it replaces ran four statements over the same flows at
   // once, each on its own pool connection.
-  const read = omitTopPayers
-    ? await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP, { omitTopPayers: true })
-    : await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP);
+  const read =
+    options === undefined
+      ? await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP)
+      : await flowsRepo.getIncomingMoney(cui, TOP_PAYERS_CAP, options);
   if (read.isErr()) return err(read.error);
   const summary: FlowSummary = read.value.summary;
   const directPurchaseCoverage = coverageOf(read.value);
-  if (summary.count === 0) return ok({ publicMoney: null, directPurchaseCoverage });
+  const pnrrCommitmentsAsOf = read.value.commitmentsAsOf ?? null;
+  if (summary.count === 0)
+    return ok({ publicMoney: null, directPurchaseCoverage, pnrrCommitmentsAsOf });
 
   // byYear is now a real per-(year, flowType) breakdown (audit H4 — `year` was
   // always null because the kernel only grouped by flow_type). byFlowType keeps
@@ -488,6 +494,7 @@ const readIncomingMoney = async (
       topPayers,
     },
     directPurchaseCoverage,
+    pnrrCommitmentsAsOf,
   });
 };
 
@@ -522,6 +529,8 @@ export interface CompanyCompositionParts {
   /** The payee's money and the period of its direct purchases: one read. */
   readonly publicMoney?: boolean;
   readonly omitTopPayers?: boolean;
+  /** With `publicMoney`: the day of the list its PNRR commitments were taken from. */
+  readonly pnrrCommitmentsDay?: boolean;
   readonly financialQualityAssessment?: boolean;
   readonly registrationDiff?: boolean;
   readonly activitySelection?: boolean;
@@ -561,6 +570,7 @@ export interface CompanyComposition {
   readonly profile: CompanyProfileData;
   readonly publicMoney?: Result<CompanyPublicMoney | null, ApiError>;
   readonly directPurchaseCoverage?: Result<CompanyDirectPurchaseCoverage | null, ApiError>;
+  readonly pnrrCommitmentsAsOf?: Result<IsoDate | null, ApiError>;
   readonly financialQualityAssessment?: Result<CompanyFinancialQualityAssessment, ApiError>;
   readonly registrationDiff?: Result<CompanyRegistrationDiff, ApiError>;
   /** Null without a published edition or a profile of the CUI in it. */
@@ -644,6 +654,18 @@ const readActivitySelection = async (
   });
 };
 
+/** What the read of the money is asked beside the sums; undefined when nothing. */
+const moneyOptionsOf = ({
+  omitTopPayers,
+  pnrrCommitmentsDay,
+}: CompanyCompositionParts): Parameters<typeof readIncomingMoney>[2] =>
+  omitTopPayers === true || pnrrCommitmentsDay === true
+    ? {
+        ...(omitTopPayers === true && { omitTopPayers }),
+        ...(pnrrCommitmentsDay === true && { commitmentsDay: true }),
+      }
+    : undefined;
+
 /**
  * One owning Company response. The profile and every SELECTED part (public
  * money, quality assessment, registration diff) are read inside ONE pin, and
@@ -673,7 +695,7 @@ export const makeCompanyComposition = async (
     if (profile === null) return ok(null);
     const [money, financialQualityAssessment, diffData, activity, main] = await Promise.all([
       parts.publicMoney === true
-        ? readIncomingMoney(deps.flowsRepo, cui, parts.omitTopPayers)
+        ? readIncomingMoney(deps.flowsRepo, cui, moneyOptionsOf(parts))
         : undefined,
       parts.financialQualityAssessment === true
         ? deps.repo.getFinancialQualityAssessment(cui)
@@ -704,6 +726,9 @@ export const makeCompanyComposition = async (
       ...(money !== undefined && {
         publicMoney: money.map((read) => read.publicMoney),
         directPurchaseCoverage: money.map((read) => read.directPurchaseCoverage),
+        ...(parts.pnrrCommitmentsDay === true && {
+          pnrrCommitmentsAsOf: money.map((read) => read.pnrrCommitmentsAsOf),
+        }),
       }),
       ...(financialQualityAssessment !== undefined && { financialQualityAssessment }),
       ...(diffData !== undefined && { registrationDiff: diffData.map(diffRegistryEditions) }),
@@ -1459,7 +1484,7 @@ export const RESOLVE_SCOPE_MALFORMED_MESSAGE =
 
 /** The pinned scope is not the expected one (refused before the resolve read). */
 export const RESOLVE_SCOPE_CHANGED_MESSAGE =
-  'company registry scope changed (publication, rollback, withdrawal or access) since registryScope was issued; read the current scope and resolve again';
+  'company registry scope may have changed since registryScope was issued; read the current scope and resolve again';
 
 /** CAEN and COUNTY read independent catalogs: there is no registry scope to bind. */
 export const RESOLVE_SCOPE_NOT_APPLICABLE_MESSAGE =

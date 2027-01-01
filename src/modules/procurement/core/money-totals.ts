@@ -33,6 +33,8 @@ import {
 
 import { CA_FLOOR_DAY } from './ca-records.js';
 import { carriesPersonalCode, hasPersonCodeRun, searchTextRefusal } from './free-text-rule.js';
+import { servedCurrency } from './portal-currency.js';
+import { dataRepublished } from './republished.js';
 
 import type { SupplierClearancePort } from './supplier-naming.js';
 
@@ -540,7 +542,8 @@ export const composeTotals = (
         ? [...currencies.entries()]
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([currency, v]) => ({
-              currency,
+              // Named here, after the sums and their order; a sum always says a currency.
+              currency: servedCurrency(currency) ?? currency,
               sum: baniToLei(v.sum),
               count: v.count.toString(),
             }))
@@ -911,11 +914,7 @@ export const moneyTotals = async (
     const read = [...readCodes];
     const again = clearance === undefined ? undefined : await clearance.clearedSupplierCodes(read);
     if (again === undefined || again.isErr() || !read.every((code) => again.value.has(code))) {
-      return err(
-        serviceUnavailable(
-          'the supplier names view changed during this request; repeat the request'
-        )
-      );
+      return err(dataRepublished('supplier_names_moved'));
     }
   }
   // A publish during the request that withheld a filtered supplier: repeat, as
@@ -924,11 +923,7 @@ export const moneyTotals = async (
     const fresh = await d6.publicSupplierCodes({ fresh: true });
     if (fresh.isErr()) return err(fresh.error);
     if (disclosureKeyOf(fresh.value) !== disclosureKey) {
-      return err(
-        serviceUnavailable(
-          'the supplier privacy list was republished during this request; repeat the request'
-        )
-      );
+      return err(dataRepublished('supplier_list_moved'));
     }
   }
   return ok(

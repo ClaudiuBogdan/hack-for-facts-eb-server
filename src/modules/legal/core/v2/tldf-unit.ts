@@ -243,7 +243,7 @@ export interface V2LinkTarget {
   readonly ordinal: number;
   readonly href: string | null;
   readonly targetFragment: string | null;
-  /** `page_acts.act_id` of the target page, only when that act is public. */
+  /** The act of the target page, only when that act is public (`UNIT_LINKS_SQL`). */
   readonly targetActId: string | null;
   /** The form the newest capture of the linked route is bound to (public). */
   readonly targetFormId: string | null;

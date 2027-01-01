@@ -147,28 +147,12 @@ export const DISCLOSED_COLUMN_STATE_SQL = sql`(
 export const disclosedColumnOf = (value: unknown): DisclosedColumn =>
   value === 'absent' || value === 'readable' ? value : 'denied';
 
-/** The column's state in this transaction. Catalog reads only. */
-export const probeSupplierDisclosedColumn = async (
-  trx: Kysely<ProdDatabase>
-): Promise<DisclosedColumn> => {
-  const result = await sql<{
-    disclosed_column: string | null;
-  }>`select ${DISCLOSED_COLUMN_STATE_SQL} as disclosed_column`.execute(trx);
-  return disclosedColumnOf(result.rows[0]?.disclosed_column);
-};
-
 /**
  * Whether `supplier_disclosure` exists AND this login may read it (a revoked
  * grant leaves the catalog entry in place). Not readable: every supplier is withheld.
  */
 export const SUPPLIER_DISCLOSURE_READABLE_SQL = sql`coalesce(
   has_table_privilege(to_regclass(${SUPPLIER_DISCLOSURE_NAME}), 'SELECT'), false)`;
-
-export const probeSupplierDisclosure = async (trx: Kysely<ProdDatabase>): Promise<boolean> => {
-  const result = await sql<{ present: boolean }>`
-    select ${SUPPLIER_DISCLOSURE_READABLE_SQL} as present`.execute(trx);
-  return result.rows[0]?.present === true;
-};
 
 /** Codes per name statement (a page holds at most a few hundred). */
 const NAME_LOOKUP_CHUNK = 500;
@@ -189,6 +173,24 @@ export const supplierCodesSql = (codes: readonly string[]) => sql<{
   select v.fiscal_code_clean as code, v.code_shown
   from ${SUPPLIER_NAMES} v
   where ${supplierCodePredicate(codes)}`;
+
+/** The names view's word on one code, as a row beside a filter's party rows. */
+export const supplierClearanceRowSql = (code: string): RawBuilder<unknown> => sql`
+      select 'clearance'::text as kind, null::text as source_name, null::text as portal_party_id,
+        v.code_shown
+      from ${SUPPLIER_NAMES} v
+      where v.fiscal_code_clean = ${code}::text`;
+
+/** Whether one code's rows of the names view clear it: at least one, and every one shows the code. */
+export const isClearedByRows = (
+  rows: readonly { readonly code_shown: boolean | null }[]
+): boolean =>
+  rows.length > 0 &&
+  rows.every((row) =>
+    clearsSupplierCode(
+      namingFromView({ codeShown: row.code_shown, naming: null, displayName: null })
+    )
+  );
 
 /** A code's row of the names view, by code. */
 export const supplierNamesSql = (
@@ -228,10 +230,15 @@ const probeSupplierNames = async (trx: Kysely<ProdDatabase>): Promise<boolean> =
  */
 export const supplierNamesByCode = async (
   trx: Kysely<ProdDatabase>,
-  codes: readonly string[]
+  codes: readonly string[],
+  /**
+   * The grant as this snapshot's opening read it; asked here when absent. Lost since, the database
+   * itself refuses the read: an error for the answer, never a name.
+   */
+  readable?: boolean
 ): Promise<ReadonlyMap<string, SupplierNaming>> => {
   try {
-    return (await readSupplierNames(trx, codes, false)) ?? new Map();
+    return (await readSupplierNames(trx, codes, false, readable)) ?? new Map();
   } catch (error) {
     throw namesLookupError(error);
   }
@@ -287,7 +294,7 @@ export const clearedSupplierCodes = async (
  * A failed name lookup keeps only its SQLSTATE (so callers still map a missing grant or a
  * timeout): the database's message may quote a value it read, and errors are logged whole.
  */
-const namesLookupError = (error: unknown): Error => {
+export const namesLookupError = (error: unknown): Error => {
   const code =
     typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
       ? error.code
@@ -304,7 +311,8 @@ const WITHHELD_NAMING: SupplierNaming = { kind: 'hidden', name: null };
 const readSupplierNames = async (
   trx: Kysely<ProdDatabase>,
   codes: readonly string[],
-  requireView: boolean
+  requireView: boolean,
+  readable?: boolean
 ): Promise<ReadonlyMap<string, SupplierNaming> | null> => {
   const unique = [...new Set(codes)];
   const names = new Map<string, SupplierNaming>();
@@ -312,7 +320,7 @@ const readSupplierNames = async (
   if (unique.length === 0) return names;
   // PROC-DG0B (root, 28 Nov): no registry fallback. Without the view nothing clears a code
   // (`code_shown` is never bypassed), so every supplier is withheld.
-  if (!(await probeSupplierNames(trx))) {
+  if (!(readable ?? (await probeSupplierNames(trx)))) {
     if (requireView) return null;
     for (const code of unique) names.set(code, WITHHELD_NAMING);
     return names;

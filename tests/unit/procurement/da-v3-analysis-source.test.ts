@@ -10,8 +10,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { makeDaRoutingAnalysisRepo } from '@/modules/procurement/shell/repo/da-routing-analysis-repo.js';
 import { makeDaV3AnalysisSource } from '@/modules/procurement/shell/repo/da-v3-analysis-source.js';
 
+import { fakeAnalysisRepo } from './analysis-fakes.js';
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
 import { noNaturalPersonForms } from '../../fixtures/natural-person-forms.js';
 import { SYNTHETIC_CNP } from '../../fixtures/procurement/personal-code.js';
@@ -47,12 +49,15 @@ const run = async (
     /** PROC-5AZG: the buyer code's public party keys, as the key lookup reads them. */
     supplierKeys?: readonly { source_name: string; portal_party_id: string }[];
     buyerKeys?: readonly { source_name: string; portal_party_id: string }[];
+    /** Both sides' public party keys, as a records page of a pair reads them. */
+    pairKeys?: readonly Record<string, string>[];
   } = {}
 ) => {
   const captured: CapturedQuery[] = [];
   const isolation: unknown[] = [];
   const db = makeCapturingDb(captured, {
     respond: (text) => {
+      if (text.trimStart().startsWith('select pp.party_kind')) return options.pairKeys ?? [];
       if (text.trimStart().startsWith('select pp.source_name, pp.portal_party_id'))
         return (
           (text.includes("pp.party_kind = 'supplier'")
@@ -119,14 +124,18 @@ const run = async (
         ];
       return [];
     },
-    onBeginTransaction: (settings) => isolation.push(settings.isolationLevel),
+    onBeginTransaction: ({ isolationLevel, accessMode }) =>
+      isolation.push(`${String(isolationLevel)} ${String(accessMode)}`),
   });
   const result = await read(makeDaV3AnalysisSource(db, noNaturalPersonForms));
   const data = captured
     .map((query) => query.sql)
     .filter(
       (text) =>
-        !text.startsWith('set ') && !text.includes('to_regclass') && !text.includes('as build_id')
+        !text.startsWith('set ') &&
+        !text.includes('set_config(') &&
+        !text.includes('to_regclass') &&
+        !text.includes('as build_id')
     );
   return { captured, isolation, result, sql: data.join('\n'), data };
 };
@@ -136,15 +145,16 @@ const AUTHORITY: AnalysisScope = { grain: 'direct_acquisition', authorityCui: '4
 describe('snapshots', () => {
   it('reads in one read-only repeatable-read transaction that first re-checks the publication', async () => {
     const { captured, isolation } = await run((s) => s.statsFor(ROUTE, AUTHORITY, GEN));
-    expect(isolation).toEqual(['repeatable read']);
-    expect(captured[0]?.sql).toBe('set transaction read only');
-    expect(captured[2]?.sql).toBe('set local jit = off');
-    expect(captured[3]?.sql).toContain('as build_id');
-    const catalog = captured.filter((q) => q.sql.includes('as readable_rollups'));
-    expect(catalog).toHaveLength(1);
-    expect(catalog[0]?.sql).toContain('as disclosure_readable');
-    expect(catalog[0]?.sql).toContain('as disclosed_column');
-    expect(captured[4]).toBe(catalog[0]);
+    expect(isolation).toEqual(['repeatable read read only']);
+    // Two statements before the read's own: each one is a trip to the database. The settings with all
+    // the catalogue is asked, then the publication.
+    expect(captured[0]?.sql.replace(/\s+/gu, ' ').trim()).toMatch(
+      /^select set_config\('statement_timeout', \$1::text, true\), set_config\('jit', 'off', true\), .* as disclosed_column, .* as disclosure_readable, .* as first_day_readable, .* as readable_rollups$/u
+    );
+    expect(captured[0]?.parameters[0]).toBe('15000');
+    expect(captured[1]?.sql).toContain('as build_id');
+    expect(captured.filter((q) => q.sql.includes('as readable_rollups'))).toHaveLength(1);
+    expect(captured[2]?.sql).toContain('da_purchases');
   });
 
   it('refuses a read when the publication moved since the request resolved it', async () => {
@@ -159,6 +169,46 @@ describe('snapshots', () => {
     // Logged as a republish (the log reason), not as a grant fault.
     expect(error.reason).toBe('republished');
     expect(data).toEqual([]);
+  });
+
+  it('refuses every figure of a shared look-up when the publication moves before they read', async () => {
+    const captured: CapturedQuery[] = [];
+    let build = BUILD;
+    const db = makeCapturingDb(captured, {
+      respond: (text) => {
+        if (text.includes('as as_of')) {
+          const answer = [{ build_id: build, as_of: '2026-11-18T03:10:00.123456Z' }];
+          // The platform publishes right after this look-up.
+          build = '1763500000000000';
+          return answer;
+        }
+        if (text.includes('as build_id')) return [{ build_id: build, privacy: true }];
+        if (text.includes('as disclosed_column'))
+          return [{ disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] }];
+        return [];
+      },
+    });
+    const analysisRepo = makeDaRoutingAnalysisRepo(
+      fakeAnalysisRepo({ generation: null }).repo,
+      makeDaV3AnalysisSource(db, noNaturalPersonForms)
+    );
+    const figures = await Promise.all(
+      ['4305857', '4305858', '4305859'].map((authorityCui) =>
+        analysisRepo
+          .activeGeneration()
+          .then((gen) =>
+            analysisRepo.statsFor(
+              ROUTE,
+              { grain: 'direct_acquisition', authorityCui },
+              gen._unsafeUnwrap()!.grainSources!.direct_acquisition!.generation
+            )
+          )
+      )
+    );
+    expect(captured.filter(({ sql }) => sql.includes('as as_of'))).toHaveLength(1);
+    for (const figure of figures) {
+      expect(figure._unsafeUnwrapErr()).toMatchObject({ reason: 'republished' });
+    }
   });
 
   it('logs a failed after-read probe as a grant fault, with the same answer', async () => {
@@ -1367,6 +1417,125 @@ describe('the publication-keyed cache', () => {
     expect(state.rowsReads).toBe(1);
   });
 
+  describe('questions with an institution or a firm', () => {
+    const filtered = (
+      source: ReturnType<typeof makeDaV3AnalysisSource>,
+      scope: Partial<AnalysisScope> = {}
+    ) => source.statsFor(ROUTE, { ...AUTHORITY, ...scope }, GEN);
+    /** The probes after the last read of rows. */
+    const settling = (captured: readonly CapturedQuery[]): number => {
+      const texts = captured.map((query) => query.sql);
+      const rows = texts.map((text) => text.includes('as rows')).lastIndexOf(true);
+      return texts.slice(rows + 1).filter((text) => text.includes('as build_id')).length;
+    };
+
+    it('equal ones that arrive together share one read, and each is settled by itself', async () => {
+      const { state, captured, source } = world();
+      const answers = await Promise.all([filtered(source), filtered(source), filtered(source)]);
+      expect(state.rowsReads).toBe(1);
+      expect(answers.every((answer) => answer.isOk())).toBe(true);
+      expect(settling(captured)).toBe(3);
+    });
+
+    it('nothing is kept: a later one reads again, and so does any other question', async () => {
+      const { state, source } = world();
+      await filtered(source);
+      await filtered(source);
+      expect(state.rowsReads).toBe(2);
+      await Promise.all([
+        filtered(source),
+        filtered(source, { year: 2025 }),
+        filtered(source, { authorityCui: '4267117' }),
+      ]);
+      expect(state.rowsReads).toBe(5);
+    });
+
+    it('a publish during the shared read refuses every one of them', async () => {
+      const { state, source } = world();
+      state.publishAfterRows = true;
+      const answers = await Promise.all([filtered(source), filtered(source)]);
+      expect(state.rowsReads).toBe(1);
+      for (const answer of answers)
+        expect(answer.isErr() && answer.error.message).toContain('republished');
+    });
+
+    /** Two equal questions, the second asked while the first reads its rows. */
+    const second = async (scope: Partial<AnalysisScope>, disclosure: readonly boolean[]) => {
+      let reads = 0;
+      let readable = disclosure[0] === true;
+      let later: ReturnType<typeof filtered> | undefined;
+      const source: ReturnType<typeof makeDaV3AnalysisSource> = makeDaV3AnalysisSource(
+        makeCapturingDb([], {
+          respond: (text) => {
+            if (text.includes('as rows')) {
+              reads += 1;
+              readable = disclosure[1] === true;
+              later ??= filtered(source, scope);
+              return [{ rows: '0', with_value: '0', awarded: null, undated_count: '0' }];
+            }
+            if (text.includes('as build_id'))
+              return [
+                { build_id: BUILD, as_of: null, privacy: readable, disclosed_column: 'absent' },
+              ];
+            if (text.includes('as disclosed_column'))
+              return [
+                {
+                  disclosed_column: 'absent',
+                  disclosure_readable: readable,
+                  readable_rollups: [],
+                },
+              ];
+            return [];
+          },
+        }),
+        noNaturalPersonForms
+      );
+      const first = await filtered(source, scope);
+      return { first, later: await later, reads };
+    };
+
+    it('a question with a supplier is never shared: its clearance belongs to its own read', async () => {
+      expect((await second({ supplierCui: '14399840' }, [true, true])).reads).toBe(2);
+      expect((await second({}, [true, true])).reads).toBe(1);
+    });
+
+    it('a gate that opened during the read refuses the one that joined, not the first', async () => {
+      const { first, later, reads } = await second({}, [false, true]);
+      expect(reads).toBe(1);
+      expect(first.isOk()).toBe(true);
+      expect(later?.isErr() === true && later.error.message).toContain('republished');
+    });
+
+    it('a failed read is not kept either', async () => {
+      let fail = true;
+      const { state } = world();
+      const db = makeCapturingDb([], {
+        respond: (text) => {
+          if (text.includes('as rows')) {
+            state.rowsReads += 1;
+            if (fail) throw new Error('canceling statement due to statement timeout');
+          }
+          if (text.includes('as build_id'))
+            return [{ build_id: BUILD, as_of: null, privacy: true, disclosed_column: 'absent' }];
+          if (text.includes('as disclosed_column'))
+            return [
+              { disclosed_column: 'absent', disclosure_readable: true, readable_rollups: [] },
+            ];
+          return text.includes('as rows')
+            ? [{ rows: '0', with_value: '0', awarded: null, undated_count: '0' }]
+            : [];
+        },
+      });
+      const source = makeDaV3AnalysisSource(db, noNaturalPersonForms);
+      const failed = await Promise.all([filtered(source), filtered(source)]);
+      expect(failed.every((answer) => answer.isErr())).toBe(true);
+      expect(state.rowsReads).toBe(1);
+      fail = false;
+      expect((await filtered(source)).isOk()).toBe(true);
+      expect(state.rowsReads).toBe(2);
+    });
+  });
+
   it('never keeps a fill whose build stopped being current while it ran', async () => {
     const { state, source } = world();
     state.publishAfterRows = true;
@@ -1680,7 +1849,7 @@ describe('a supplier on live purchases', () => {
         rollups: ['da_rollup_supplier_cpv_month', 'da_rollup_authority_supplier_month'],
       });
       expect((result as { isOk: () => boolean }).isOk()).toBe(true);
-      expect(isolation).toEqual(['repeatable read']);
+      expect(isolation).toEqual(['repeatable read read only']);
       const lookup = captured.filter((q) => q.sql.includes("pp.party_kind = 'supplier'"));
       expect(lookup).toHaveLength(1);
       expect(lookup[0]?.parameters).toEqual(['14399840']);
@@ -1967,5 +2136,67 @@ describe('PROC-DG0B: a supplier scope reads only a code the names view clears', 
     });
     expect([...(cleared as Set<string>)]).toEqual([]);
     expect(none.captured).toEqual([]);
+  });
+});
+
+describe('a records page of one buyer and one supplier, largest first only', () => {
+  const PAIR = { ...ROUTE, authorityCui: '4305857', supplierCui: '14399840' };
+  const page = (
+    view: readonly Record<string, unknown>[],
+    scope: Partial<AnalysisScope> = {},
+    sort: 'value_desc' | 'value_asc' | 'date_desc' = 'value_desc'
+  ) =>
+    run((s) => s.recordsFor(ROUTE, { ...PAIR, ...scope }, GEN, { sort, offset: 0, limit: 25 }), {
+      view,
+      pairKeys: [
+        { party_kind: 'buyer', source_name: 'seap', portal_party_id: 'b-1' },
+        { party_kind: 'supplier', source_name: 'seap', portal_party_id: 's-1' },
+        { party_kind: 'supplier', source_name: 'archive', portal_party_id: 's-2' },
+      ],
+    });
+  const lookUp = 'select pp.party_kind, pp.source_name, pp.portal_party_id';
+
+  it('binds the ids of both, each within its own source, and looks none up in the page', async () => {
+    const { captured } = await page(CLEARED_VIEW);
+    const texts = captured.map((query) => query.sql);
+    const keys = texts.findIndex((text) => text.includes(lookUp));
+    // The supplier's clearance first, then the ids, then the page.
+    const cleared = texts.findIndex((text) => text.includes('v.code_shown'));
+    expect(cleared).toBeGreaterThanOrEqual(0);
+    expect(cleared).toBeLessThan(keys);
+    const pages = captured.filter((query) => query.sql.includes('p.purchase_id as id'));
+    expect(captured.indexOf(pages[0]!)).toBeGreaterThan(keys);
+    for (const { sql, parameters } of pages) {
+      expect(sql).not.toContain('in (select pp.source_name, pp.portal_party_id');
+      expect(parameters.slice(0, 6)).toEqual([
+        'seap',
+        ['b-1'],
+        'seap',
+        ['s-1'],
+        'archive',
+        ['s-2'],
+      ]);
+    }
+  });
+
+  it.each([
+    ['newest first', {}, 'date_desc'],
+    ['smallest first', {}, 'value_asc'],
+    ['a category beside them', { cpvDivision: '44' }, 'value_desc'],
+    ['a county beside them', { buyerCounty: 'CJ' }, 'value_desc'],
+  ] as const)('%s: reads as before', async (_label, scope, sort) => {
+    const { captured } = await page(CLEARED_VIEW, scope, sort);
+    expect(captured.some((query) => query.sql.includes(lookUp))).toBe(false);
+    const pages = captured.filter((query) => query.sql.includes('p.purchase_id as id'));
+    expect(pages.length).toBeGreaterThan(0);
+    for (const { sql } of pages) expect(sql).toContain('in (select pp.source_name');
+  });
+
+  it('never looks up the ids of a supplier the names view does not clear', async () => {
+    const { captured } = await page([]);
+    expect(captured.some((query) => query.sql.includes(lookUp))).toBe(false);
+    const pages = captured.filter((query) => query.sql.includes('p.purchase_id as id'));
+    expect(pages.length).toBeGreaterThan(0);
+    for (const { sql } of pages) expect(sql).toMatch(/ and false\b/u);
   });
 });

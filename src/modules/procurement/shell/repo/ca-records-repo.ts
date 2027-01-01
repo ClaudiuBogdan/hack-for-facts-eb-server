@@ -95,6 +95,8 @@ const FOREIGN_COLUMNS = ['foreign_country', 'foreign_name'] as const;
 const RECORDS_NAME = `${DA_RELEASE_SCHEMA}.ca_records_public`;
 /** The records view's number of offers, read under the same guard and for the same reason. */
 const OFFERS_COLUMN = 'offers_received';
+/** The winners view's mark of a partner in a joint award, read under the same guard. */
+const PARTNER_COLUMN = 'group_partner';
 
 const AS_OF_SQL = sql`to_char(max(data_as_of) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const STATEMENT_TIMEOUT_MS = 10_000;
@@ -157,6 +159,8 @@ interface Access {
   readonly floor: string | null;
   /** The winners view's foreign-winner columns exist and are readable (PROC-7MDE). */
   readonly foreign: boolean;
+  /** The winners view's partner mark exists and is readable. */
+  readonly partners: boolean;
   /** The records view's number of offers exists and is readable. */
   readonly offers: boolean;
 }
@@ -211,6 +215,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     release: boolean;
     floor_readable: boolean | null;
     foreign_readable: boolean | null;
+    partners_readable: boolean | null;
     offers_readable: boolean | null;
   }>`
     select ${sql.join(
@@ -239,6 +244,9 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
         where a.attrelid = to_regclass(${WINNERS_NAME}) and a.attname = any(${[...FOREIGN_COLUMNS]}::text[])
           and a.attnum > 0 and not a.attisdropped), false) as foreign_readable,
       coalesce((select has_column_privilege(a.attrelid, a.attnum, 'SELECT') from pg_attribute a
+        where a.attrelid = to_regclass(${WINNERS_NAME}) and a.attname = ${PARTNER_COLUMN}
+          and a.attnum > 0 and not a.attisdropped), false) as partners_readable,
+      coalesce((select has_column_privilege(a.attrelid, a.attnum, 'SELECT') from pg_attribute a
         where a.attrelid = to_regclass(${RECORDS_NAME}) and a.attname = ${OFFERS_COLUMN}
           and a.attnum > 0 and not a.attisdropped), false) as offers_readable`.execute(db);
   const row = result.rows[0];
@@ -261,6 +269,7 @@ const probeAccess = async (db: Db, withFloor: boolean): Promise<Access> => {
     disclosure: row?.disclosure === true,
     floor,
     foreign: row?.foreign_readable === true,
+    partners: row?.partners_readable === true,
     offers: row?.offers_readable === true,
   };
 };
@@ -484,7 +493,9 @@ export const winnerRowsSql = (
   sourceName: string,
   matchIds: readonly string[],
   /** Read the foreign-winner columns (PROC-7MDE): only when the catalog shows them readable. */
-  foreign = false
+  foreign = false,
+  /** Read the partner mark: only when the catalog shows it readable. */
+  partners = false
 ): RawBuilder<{
   source_name: string;
   match_id: string;
@@ -493,9 +504,11 @@ export const winnerRowsSql = (
   supplier_disclosed: boolean | null;
   foreign_country: string | null;
   foreign_name: string | null;
+  group_partner: boolean | null;
 }> => sql`
   select w.source_name, w.match_id, w.winner_order, w.fiscal_code_clean, w.supplier_disclosed,
-    ${foreign ? sql`w.foreign_country, w.foreign_name` : sql`null::text as foreign_country, null::text as foreign_name`}
+    ${foreign ? sql`w.foreign_country, w.foreign_name` : sql`null::text as foreign_country, null::text as foreign_name`},
+    ${partners ? sql`w.group_partner` : sql`null::boolean as group_partner`}
   from ${WINNERS} w
   where w.source_name = ${sourceName} and w.match_id = any(${matchIds}::text[])`;
 
@@ -670,7 +683,7 @@ const makeReader = (
     attempt(async () => {
       const rows: CaWinnerRow[] = [];
       for (const [sourceName, matchIds] of bySource(keys)) {
-        const result = await foreignAwareWinnerRows(trx, sourceName, matchIds, access.foreign);
+        const result = await readWinnerRows(trx, sourceName, matchIds, access);
         for (const row of result)
           rows.push({
             sourceName: row.source_name,
@@ -680,6 +693,7 @@ const makeReader = (
             supplierDisclosed: row.supplier_disclosed,
             foreignCountry: row.foreign_country,
             foreignName: row.foreign_name,
+            groupPartner: row.group_partner,
           });
       }
       // Every code is named through supplier_names_public only (no registry fallback); without
@@ -823,28 +837,29 @@ const makeReader = (
 });
 
 /**
- * One source's winner rows. With the foreign-winner columns (PROC-7MDE) the read runs under a
- * savepoint: a column dropped or its grant lost between the probe and the read reads as without
- * them (typed nulls), never a refused request (Sol round 1). The view itself gone still fails.
+ * One source's winner rows. With the foreign-winner columns (PROC-7MDE) or the partner mark the
+ * read runs under a savepoint: a column dropped or its grant lost between the probe and the read
+ * reads as without them (typed nulls), never a refused request (Sol round 1). The view itself gone
+ * still fails.
  */
-const foreignAwareWinnerRows = async (
+const readWinnerRows = async (
   trx: Db,
   sourceName: string,
   matchIds: readonly string[],
-  foreign: boolean
+  { foreign, partners }: Pick<Access, 'foreign' | 'partners'>
 ) => {
-  if (!foreign) return (await winnerRowsSql(sourceName, matchIds, false).execute(trx)).rows;
-  await sql`savepoint ca_foreign`.execute(trx);
+  if (!foreign && !partners) return (await winnerRowsSql(sourceName, matchIds).execute(trx)).rows;
+  await sql`savepoint ca_winners`.execute(trx);
   try {
-    const result = await winnerRowsSql(sourceName, matchIds, true).execute(trx);
-    await sql`release savepoint ca_foreign`.execute(trx);
+    const result = await winnerRowsSql(sourceName, matchIds, foreign, partners).execute(trx);
+    await sql`release savepoint ca_winners`.execute(trx);
     return result.rows;
   } catch (error) {
     const state = sqlStateOf(error);
     if (state === null || !FLOOR_GONE.has(state)) throw error;
-    await sql`rollback to savepoint ca_foreign`.execute(trx);
-    await sql`release savepoint ca_foreign`.execute(trx);
-    return (await winnerRowsSql(sourceName, matchIds, false).execute(trx)).rows;
+    await sql`rollback to savepoint ca_winners`.execute(trx);
+    await sql`release savepoint ca_winners`.execute(trx);
+    return (await winnerRowsSql(sourceName, matchIds).execute(trx)).rows;
   }
 };
 
@@ -868,8 +883,8 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
       const result = await db
         .transaction()
         .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
         .execute(async (trx) => {
-          await sql`set transaction read only`.execute(trx);
           await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
           const access = await probeAccess(trx, true);
           seen.access = access;
@@ -890,8 +905,8 @@ export const makeCaRecordsRepo = (db: Db, enabled: boolean): CaRecordsRepo => ({
       const { now, descriptionsCurrent } = await db
         .transaction()
         .setIsolationLevel('repeatable read')
+        .setAccessMode('read only')
         .execute(async (trx) => {
-          await sql`set transaction read only`.execute(trx);
           await sql`set local statement_timeout = ${sql.lit(timeoutMs)}`.execute(trx);
           const now = await probeAccess(trx, false);
           for (const { key, rows } of descriptionsRead) {

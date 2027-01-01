@@ -436,19 +436,45 @@ export interface SitemapScreenCounts {
 }
 
 /**
+ * Work over a whole list, in pieces: it stops after every `SITEMAP_PIECE` keys, and its runner
+ * (`inPieces`) lets the requests that wait have the thread before it goes on. A list holds up to
+ * 1.8M keys: in one go each of these steps kept a pod from answering for a second and more.
+ */
+export type InPieces<T> = Generator<undefined, T, undefined>;
+export const SITEMAP_PIECE = 20_000;
+/** Whether a piece ends after `done` keys; a list shorter than a piece never stops. */
+export const pieceEnds = (done: number): boolean => done > 0 && done % SITEMAP_PIECE === 0;
+
+/** The keys `keep` keeps, in their order. */
+export function* keptKeys(
+  keys: readonly string[],
+  keep: (key: string) => boolean
+): InPieces<string[]> {
+  const kept: string[] = [];
+  for (let i = 0; i < keys.length; i += 1) {
+    if (pieceEnds(i)) yield;
+    const key = keys[i] ?? '';
+    if (keep(key)) kept.push(key);
+  }
+  return kept;
+}
+
+/**
  * The candidates of a type that are keys of it: strings matching its pattern whole and holding no
  * run of 11 or more digits, each once, in their first order. Nothing is trimmed or fixed.
  */
-export const screenKeys = (
+export function* screenKeys(
   spec: SitemapTypeSpec,
   candidates: readonly unknown[]
-): { readonly kept: string[]; readonly counts: SitemapScreenCounts } => {
+): InPieces<{ readonly kept: string[]; readonly counts: SitemapScreenCounts }> {
   const seen = new Set<string>();
   const kept: string[] = [];
   let duplicates = 0;
   let droppedPattern = 0;
   let droppedLongRun = 0;
-  for (const candidate of candidates) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    if (pieceEnds(i)) yield;
+    const candidate = candidates[i];
     if (typeof candidate !== 'string') {
       droppedPattern += 1;
       continue;
@@ -472,7 +498,7 @@ export const screenKeys = (
     kept,
     counts: { candidates: candidates.length, duplicates, droppedPattern, droppedLongRun },
   };
-};
+}
 
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -480,9 +506,41 @@ const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0
 const byValue = (a: string, b: string): number =>
   a.length !== b.length ? a.length - b.length : byCodeUnit(a, b);
 
-/** The keys in their type's order, as a new array: the same on every pod, no collation. */
-export const orderKeys = (spec: SitemapTypeSpec, keys: readonly string[]): string[] =>
-  [...keys].sort(spec.order === 'numeric' ? byValue : byCodeUnit);
+/**
+ * The keys in their type's order, as a new array: the same on every pod, no collation. Pieces are
+ * sorted each by itself, then merged two and two.
+ */
+export function* orderKeys(spec: SitemapTypeSpec, keys: readonly string[]): InPieces<string[]> {
+  const compare = spec.order === 'numeric' ? byValue : byCodeUnit;
+  let runs: string[][] = [];
+  for (let start = 0; start < keys.length; start += SITEMAP_PIECE) {
+    if (pieceEnds(start)) yield;
+    runs.push(keys.slice(start, start + SITEMAP_PIECE).sort(compare));
+  }
+  while (runs.length > 1) {
+    const merged: string[][] = [];
+    for (let i = 0; i < runs.length; i += 2) {
+      const left = runs[i] ?? [];
+      const right = runs[i + 1] ?? [];
+      const run: string[] = [];
+      for (let l = 0, r = 0; l < left.length || r < right.length;) {
+        if (pieceEnds(run.length)) yield;
+        const a = left[l];
+        const b = right[r];
+        if (b === undefined || (a !== undefined && compare(a, b) <= 0)) {
+          run.push(a ?? '');
+          l += 1;
+        } else {
+          run.push(b);
+          r += 1;
+        }
+      }
+      merged.push(run);
+    }
+    runs = merged;
+  }
+  return runs[0] ?? [];
+}
 
 /** How many parts a list of `total` keys has: at least one, an empty list being one empty part. */
 export const partsFor = (total: number): number =>
@@ -516,19 +574,20 @@ export const maxAgeSeconds = (expiresAtMs: number, nowMs: number): number => {
  * no key the natural-person-form function gives (`personCodes`, counted by the caller over the
  * final list). The failure names a cause, never a key.
  */
-export const checkFinalList = (
+export function* checkFinalList(
   spec: SitemapTypeSpec,
   keys: readonly string[],
   personCodes: number
-): Result<void, string> => {
+): InPieces<Result<void, string>> {
   if (keys.length > SITEMAP_PART_SIZE * spec.maxParts) return err('more keys than the type holds');
   if (personCodes !== 0) return err('a natural-person form on the final list');
   const compare = spec.order === 'numeric' ? byValue : byCodeUnit;
   for (let i = 0; i < keys.length; i += 1) {
+    if (pieceEnds(i)) yield;
     const key = keys[i] ?? '';
     if (ELEVEN_DIGIT_RUN.test(key)) return err('a run of 11 or more digits on the final list');
     if (!spec.pattern.test(key)) return err('a key off the type pattern on the final list');
     if (i > 0 && compare(keys[i - 1] ?? '', key) >= 0) return err('the final list is not ordered');
   }
   return ok(undefined);
-};
+}

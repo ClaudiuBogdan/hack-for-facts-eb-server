@@ -140,6 +140,39 @@ describe('bill stage — row, filter and counts read ONE expression', () => {
   });
 });
 
+// ── who initiated a bill: the filter reads the value the row serves ───────────
+
+describe('billType filter — the public projection row, no words of the source', () => {
+  const statements = async (filter: FilterInput): Promise<CapturedQuery[]> => {
+    const captured: CapturedQuery[] = [];
+    const repo = repoOver(captured);
+    await repo.listBills(filter, 'updated_desc', { page: 1, pageSize: 20 });
+    await repo.billStatusCounts(filter);
+    await repo.billActivity(2026, filter);
+    return captured;
+  };
+  const FILTER =
+    "exists (select 1 from parliament.bill_initiative_kind k where k.bill_key = b.bill_key and k.privacy_class = 'public' and k.initiative_kind in ($";
+
+  it('is one condition in the list, its total, the stage counts and the calendar', async () => {
+    const filtered = (
+      await statements({ billType: { in: ['government', 'parliamentary'] } })
+    ).filter((q) => flat(q.sql).includes(FILTER));
+    // The calendar's year picker is not filtered, by design: everything else is.
+    expect(filtered).toHaveLength(4);
+    for (const q of filtered) {
+      expect(q.parameters).toEqual(expect.arrayContaining(['government', 'parliamentary']));
+      expect(flat(q.sql).toLowerCase()).not.toContain('ilike');
+    }
+  });
+
+  it('asks for nothing but the kind that was asked', async () => {
+    const [rows] = await statements({ billType: { eq: 'parliamentary' } });
+    expect(rows!.parameters).toContain('parliamentary');
+    expect(rows!.parameters).not.toContain('government');
+  });
+});
+
 describe('bill stage counts — input', () => {
   it('refuses an invalid status the way the list does, without touching the database', async () => {
     const captured: CapturedQuery[] = [];
@@ -648,7 +681,7 @@ describe('person ids', () => {
     await repo.listPersonMandates(id);
     await repo.listGroupIntervalsForPerson(id);
     expect(captured).toHaveLength(3);
-    for (const query of captured) expect(query.parameters).toContain(id);
+    for (const query of captured) expect(query.parameters.flat()).toContain(id);
   });
 });
 

@@ -16,8 +16,7 @@
  *    source's `recordsFor`), whose buyer name is read from the same view: the source masks its
  *    rows after its snapshot (the connection released) and before its after-read publication
  *    check, by the buyer's STORED code (the page serves a buyer's code only when it is valid, its
- *    name whatever the status). The release repository masks inside its snapshot, before its own
- *    after-read check: the registry read then holds a second connection.
+ *    name whatever the status). The release repository does the same (`serve` of its snapshot).
  *
  * A code is looked up as read, normalized (`normalizeCui`: no RO prefix, digits only) and without
  * leading zeros. A party with no code can not be looked up and is served as read: the registry rule
@@ -25,7 +24,10 @@
  * depend on the registry.
  */
 
+import { err, ok, type Result } from 'neverthrow';
+
 import {
+  databaseError,
   MAX_SERVED_CUI_DIGITS,
   normalizeCui,
   withMaskedNames,
@@ -33,10 +35,14 @@ import {
   type NaturalPersonFormRepo,
 } from '@/modules/shared/index.js';
 
-import type { DaReleaseReader, DaReleaseRepo } from './da-release-ports.js';
+import type {
+  DaPurchaseListQuery,
+  DaReleaseReader,
+  DaReleaseRepo,
+  DaTotalsQuery,
+} from './da-release-ports.js';
 import type { DaPartyRecord, DaPurchaseRecord, DaTotalsGroupRecord } from './da-release.js';
 import type { AnalysisRecordRow } from './ports.js';
-import type { Result } from 'neverthrow';
 
 type Mask = (name: string | null) => string | null;
 type IsPerson = (code: string | null | undefined) => boolean;
@@ -138,14 +144,102 @@ const maskedReader = (reader: DaReleaseReader, forms: NaturalPersonFormRepo): Da
   },
 });
 
-/** The DA release repository with every party name as served. */
+/**
+ * A read's answers, kept to be given again in the same order, each to the question it answered. The
+ * second run sees masked names: should it ask anything else for that, it gets an error, never the
+ * answer to another question.
+ */
+const keep = <A extends unknown[], T>(read: (...args: A) => Promise<Result<T, ApiError>>) => {
+  const kept: { readonly asked: string; readonly answer: Promise<Result<T, ApiError>> }[] = [];
+  return {
+    first: (...args: A): Promise<Result<T, ApiError>> => {
+      const answer = read(...args);
+      kept.push({ asked: JSON.stringify(args), answer });
+      return answer;
+    },
+    again: () => {
+      let next = 0;
+      return (...args: A): Promise<Result<T, ApiError>> => {
+        const one = kept[next];
+        next += 1;
+        return one?.asked === JSON.stringify(args)
+          ? one.answer
+          : Promise.resolve(err(databaseError('a purchases read differs from its first run')));
+      };
+    },
+    asked: () => kept.length > 0,
+  };
+};
+
+/** A reader whose answers can be given again, without the snapshot they were read in. */
+const keptReader = (reader: DaReleaseReader) => {
+  const dataAsOf = keep(() => reader.dataAsOf());
+  const listPurchases = keep((query: DaPurchaseListQuery) => reader.listPurchases(query));
+  const purchaseById = keep((id: string) => reader.purchaseById(id));
+  const itemsOf = keep((id: string) => reader.itemsOf(id));
+  const totals = keep((query: DaTotalsQuery) => reader.totals(query));
+  const isTableReadable = reader.supplierPrivacyTable();
+  const supplierPrivacyTable = () => isTableReadable;
+  return {
+    first: {
+      dataAsOf: dataAsOf.first,
+      supplierPrivacyTable,
+      listPurchases: listPurchases.first,
+      purchaseById: purchaseById.first,
+      itemsOf: itemsOf.first,
+      totals: totals.first,
+    } satisfies DaReleaseReader,
+    again: (): DaReleaseReader => ({
+      dataAsOf: dataAsOf.again(),
+      supplierPrivacyTable,
+      listPurchases: listPurchases.again(),
+      purchaseById: purchaseById.again(),
+      itemsOf: itemsOf.again(),
+      totals: totals.again(),
+    }),
+    /** Whether anything was read that can name a party. */
+    namesParties: () => listPurchases.asked() || purchaseById.asked() || totals.asked(),
+  };
+};
+
+/**
+ * The DA release repository with every party name as served. The forms are read through another
+ * pool, so a snapshot must not wait for them: it would hold its connection for as long as that pool
+ * is busy. The caller's read runs in the snapshot over the stored names and its answer is thrown
+ * away; then, with the connection free, it runs again over the same answers, their names masked, and
+ * reads nothing but the forms. A repository that leaves that step out serves nothing.
+ */
 export const maskedDaReleaseRepo = (
   repo: DaReleaseRepo,
   forms: NaturalPersonFormRepo
 ): DaReleaseRepo => ({
   enabled: repo.enabled,
-  snapshot: (read, options) =>
-    repo.snapshot((reader) => read(maskedReader(reader, forms)), options),
+  snapshot: async (read, options) => {
+    let kept: ReturnType<typeof keptReader> | undefined;
+    const step = { served: false };
+    const answer = await repo.snapshot(
+      (reader) => {
+        kept = keptReader(reader);
+        return read(kept.first);
+      },
+      {
+        ...options,
+        serve: async (value) => {
+          step.served = true;
+          const masked =
+            kept?.namesParties() === true
+              ? await read(maskedReader(kept.again(), forms))
+              : ok(value);
+          return masked.isErr() || options?.serve === undefined
+            ? masked
+            : options.serve(masked.value);
+        },
+      }
+    );
+    return answer.isOk() && !step.served
+      ? err(databaseError('direct-acquisition names were not masked'))
+      : answer;
+  },
 });
 
 /** A records row, with its buyer's stored code (the row serves it only when valid). */

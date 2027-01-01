@@ -274,6 +274,9 @@ profileSlice(cui): CompanyEntitySlice  // the same object Entity.company resolve
   and `directPurchaseCoverage` says from when to when: `COVERED`, or `NONE_SHOWN`,
   the same state for a company without purchases and for one whose purchases are not
   shown. It is there also when `publicMoney` is null.
+  `pnrrCommitmentsAsOf` is the publisher's own day of the project list the company's
+  `pnrr_commitment` rows were taken from, by the last receipt of their loader; null when
+  that day is not known. GraphQL only.
 - **`doc_type` registered:** `company` (§9). The scrapper `search` lane projects
   one `search.documents` row per company; the server only reads.
 

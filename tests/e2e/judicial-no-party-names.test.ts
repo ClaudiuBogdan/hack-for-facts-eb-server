@@ -222,11 +222,15 @@ const seed = async (client: pg.Client): Promise<void> => {
   await client.query(
     `insert into justice.decisions (decision_id, issuing_body, source_system, source_ref,
        privacy_class, source_object_key) overriding system value
-     values (71, 'ccr', 'test_decisions', 'ref-71', 'public', 'test/71')`
+     values (71, 'ccr', 'test_decisions', 'ref-71', 'public', 'test/71'),
+            (72, 'ccr', 'test_other', 'ref-72', 'public', 'test/72')`
   );
   await client.query(
-    `insert into justice.decision_subject_links (decision_id, subject_kind, subject_ref)
-     values (71, 'company', $1)`,
+    `insert into justice.decision_subject_links
+       (decision_id, subject_kind, subject_ref, validation_status)
+     values (71, 'company', $1, 'accepted'),
+            (71, 'notice', 'N-1', 'candidate'), (71, 'notice', 'N-2', 'needs_review'),
+            (71, 'notice', 'N-3', 'rejected'), (72, 'company', $1, 'candidate')`,
     [COMPANY_CUI]
   );
 };
@@ -745,6 +749,52 @@ describe('JUST-6H96: judicial reads never disclose a party name', () => {
     expect(new Set(reads.map((read) => read.tool))).toEqual(
       new Set(judicial.mcpTools.map((tool) => tool.name))
     );
+  });
+
+  it('serves accepted links only through every door, whatever status is asked for', async () => {
+    const anchors = [
+      ['decisions/71/subject-links?first=20', { decisionId: '71' }, 'decisionId: { eq: "71" }', 1],
+      ['decisions/72/subject-links?first=20', { decisionId: '72' }, 'decisionId: { eq: "72" }', 0],
+      [
+        `decision-subject-links?subjectKind=company&subjectRef=${COMPANY_CUI}`,
+        { subjectKind: 'company', subjectRef: COMPANY_CUI },
+        `subjectKind: { eq: "company" }, subjectRef: { eq: "${COMPANY_CUI}" }`,
+        1,
+      ],
+    ] as const;
+    for (const status of [undefined, 'accepted', 'candidate', 'needs_review', 'rejected'])
+      for (const [path, args, filter, accepted] of anchors) {
+        const asked = `${path} ${String(status)}`;
+        const count = status === undefined || status === 'accepted' ? accepted : 0;
+        const served = Array.from({ length: count }, () => ({
+          decisionId: '71',
+          subjectKind: 'company',
+          validationStatus: 'accepted',
+        }));
+        const query = status === undefined ? '' : `&validationStatus=${status}`;
+        expect(await rest(`${path}${query}`, {}), asked).toMatchObject(served);
+        const tool = await mcp(
+          'list_judicial_decision_subject_links',
+          { ...args, ...(status !== undefined && { validationStatus: [status] }) },
+          {}
+        );
+        expect((tool as { items: unknown[] }).items, asked).toMatchObject(served);
+        const inFilter = status === undefined ? '' : `, validationStatus: { in: ["${status}"] }`;
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/v1/graphql',
+          payload: {
+            query: `{ judicialDecisionSubjectLinks(filter: { ${filter}${inFilter} }) { edges { node { decisionId subjectKind validationStatus } } } }`,
+          },
+        });
+        expect(response.json(), asked).toEqual({
+          data: {
+            judicialDecisionSubjectLinks: {
+              edges: served.map((node) => ({ node })),
+            },
+          },
+        });
+      }
   });
 
   it('keeps the stored panels and withholds the party word found only in hearing solutions', async () => {

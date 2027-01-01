@@ -13,6 +13,7 @@ import { err, ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { serviceUnavailable } from '@/modules/shared/core/errors.js';
+import { personNameKey } from '@/modules/shared/core/person-name-search.js';
 import {
   makeGlobalSearch,
   type GlobalSearchDeps,
@@ -95,7 +96,13 @@ const forms = (persons: readonly string[], answer: 'ok' | 'fails' = 'ok') => {
 
 const setup = (naturalPersonForms: NaturalPersonFormRepo, withCache = false) => {
   const hits = [soleTraderHit(), otherIdentityHit(), billHit()];
-  const meili = scriptedMeili({ controls: [CONTROL_A], pages: [page(hits)] });
+  const facetDistribution = {
+    doc_type: Object.fromEntries(hits.map((hit) => [hit.docType, 1])),
+  };
+  const meili = scriptedMeili({
+    controls: [CONTROL_A],
+    pages: [page(hits, { facetDistribution })],
+  });
   const companies = recordingCompanies({});
   const deps: GlobalSearchDeps = {
     meiliClient: meili.client,
@@ -111,12 +118,12 @@ describe('global search: hits of a natural-person form', () => {
   it('serves a company hit with the masked name, in the title and in the company values', async () => {
     const f = forms(['123']);
     const { deps } = setup(f.repo);
-    const result = (await makeGlobalSearch(deps, { q: 'testescu' }))._unsafeUnwrap();
+    const result = (await makeGlobalSearch(deps, { q: 'testescu vechi' }))._unsafeUnwrap();
     const company = result.hits.find((hit) => hit.docKey === '123');
     expect(company).toMatchObject({
       docType: 'company',
-      title: 'TE*****U FI***V PFA',
-      company: { name: 'TE*****U FI***V PFA', legalForm: 'PFA' },
+      title: 'T*** F*** PFA',
+      company: { name: 'T*** F*** PFA', legalForm: 'PFA' },
     });
     // Nothing of the index document travels with a masked hit.
     expect(company?.attrs).toEqual({});
@@ -146,11 +153,11 @@ describe('global search: hits of a natural-person form', () => {
 
   it('serves any other identity of the form masked too, without the index text beside it', async () => {
     const { deps } = setup(forms(['789']).repo);
-    const result = (await makeGlobalSearch(deps, { q: 'testescu' }))._unsafeUnwrap();
+    const result = (await makeGlobalSearch(deps, { q: 'testescu fictiv' }))._unsafeUnwrap();
     const ngo = result.hits.find((hit) => hit.docKey === '789');
     expect(ngo).toMatchObject({
       docType: 'ngo',
-      title: 'TE*****U FI***V',
+      title: 'T*** F***',
       snippet: null,
     });
     expect(ngo?.attrs).toEqual({});
@@ -170,12 +177,115 @@ describe('global search: hits of a natural-person form', () => {
     const meili = scriptedMeili({ controls: [CONTROL_A], pages: [page([hit])] });
     const { deps } = setup(forms(['789']).repo);
     const result = (
-      await makeGlobalSearch({ ...deps, meiliClient: meili.client }, { q: 'cabinet' })
+      await makeGlobalSearch({ ...deps, meiliClient: meili.client }, { q: 'Fictiv Testescu' })
     )._unsafeUnwrap();
     expect(result.hits.map(({ docType, title }) => ({ docType, title }))).toEqual([
-      { docType: 'pnrr_entity', title: 'CABINET MEDICAL INDIVIDUAL TE*****U FI***V' },
+      { docType: 'pnrr_entity', title: 'CABINET MEDICAL INDIVIDUAL T*** F***' },
     ]);
-    expect(JSON.stringify(result)).not.toMatch(/TESTESCU|Testescu|FICTIV/u);
+    expect(JSON.stringify(result.hits)).not.toMatch(/TESTESCU|Testescu|FICTIV/u);
+  });
+
+  it('finds it in full or by its code, and is without it otherwise, in the counts too', async () => {
+    const { deps } = setup(forms(['123']).repo);
+    const search = async (q: string) => {
+      // A page as long as the list: whether another one follows is told by the list without them.
+      const answer = (await makeGlobalSearch(deps, { q, limit: 3 }))._unsafeUnwrap();
+      return {
+        found: answer.hits.map((hit) => hit.docType),
+        total: answer.estimatedTotalHits,
+        types: answer.facets.map((facet) => facet.value),
+        ...answer.continuation,
+      };
+    };
+    // The entry's title and its register name are both its full name.
+    const whole = await search('Vechi Testescu');
+    expect(await search('testescu fictiv')).toEqual(whole);
+    expect(whole.found).toEqual(['company', 'ngo', billHit().docType]);
+    expect(whole.types).toContain('company');
+    expect(await search('RO123')).toEqual(whole);
+    for (const q of ['testescu', 'testescu vech', 'testescu vechi ana', '12'])
+      expect(await search(q), q).toEqual({
+        found: whole.found.slice(1),
+        total: whole.total - 1,
+        types: whole.types.filter((type) => type !== 'company'),
+        candidatesReturned: 2,
+        nextOffset: null,
+      });
+  });
+
+  it('finds an entry that the index holds masked by the name key or the whole code only', async () => {
+    const hit = { ...soleTraderHit(), title: 'T*** V*** PFA' };
+    const { deps } = setup(forms(['123']).repo);
+    const found = async (q: string, control: Readonly<Record<string, unknown>>) => {
+      const { client } = scriptedMeili({ controls: [control], pages: [page([hit]), page([])] });
+      const result = await makeGlobalSearch({ ...deps, meiliClient: client }, { q });
+      return result._unsafeUnwrap().hits.map((each) => each.docKey);
+    };
+    const withKeys = { ...CONTROL_A, name_key_version: 1 };
+    // The engine is asked for the key first, and for the rest by text.
+    expect(await found('testescu vechi', withKeys)).toEqual(['123']);
+    expect(await found('123', withKeys)).toEqual(['123']);
+    expect(await found('12', withKeys)).toEqual([]);
+    // Without keys nothing says how it was found: a name that the source writes with stars.
+    expect(await found('testescu', CONTROL_A)).toEqual([]);
+    expect(await found('testescu vechi', CONTROL_A)).toEqual([]);
+    expect(await found('123', CONTROL_A)).toEqual(['123']);
+  });
+
+  it('compares a long name as it was typed, also when only its first words are searched', async () => {
+    const practice = 'CABINET MEDICAL INDIVIDUAL DE MEDICINA DE FAMILIE DR TESTESCU QARBIN';
+    const named = (docKey: string, name: string): SearchHit => {
+      const hit = soleTraderHit();
+      const attrs = { ...hit.attrs, title: name, company_name: name };
+      return { ...hit, docKey, docId: `company:${docKey}`, title: name, attrs };
+    };
+    const hits = [named('123', practice), named('124', `${practice} ANA MARIA`)];
+    const { client, searchEntities } = scriptedMeili({
+      controls: [CONTROL_A],
+      pages: [page(hits)],
+    });
+    const { deps } = setup(forms(['123', '124']).repo, true);
+    const found = async (q: string) => {
+      const result = (
+        await makeGlobalSearch({ ...deps, meiliClient: client, searchPolicy: 'prefix-all' }, { q })
+      )._unsafeUnwrap();
+      return [result.hits.map((hit) => hit.docKey), result.estimatedTotalHits];
+    };
+    expect(await found(`${practice} ANA MARIA`)).toEqual([['124'], 1]);
+    expect(await found(`${practice} ANA`)).toEqual([[], 0]);
+    expect(await found(`${practice} MARIA ANA`)).toEqual([['124'], 1]);
+    // Each was asked for with the same first words, and none took the page of another.
+    const asked = (searchEntities.mock.calls as unknown as string[][]).map(([q]) => q);
+    expect(new Set(asked).size).toBe(1);
+    expect(asked).toHaveLength(3);
+  });
+
+  it('asks an index with name keys for the key of the whole long name', async () => {
+    const name = 'CABINET MEDICAL INDIVIDUAL DE MEDICINA DE FAMILIE DR TESTESCU QARBIN ANA MARIA';
+    const { client, searchEntities } = scriptedMeili({
+      controls: [{ ...CONTROL_A, name_key_version: 1 }],
+      pages: [page([])],
+    });
+    const { deps } = setup(forms([]).repo);
+    await makeGlobalSearch(
+      { ...deps, meiliClient: client, searchPolicy: 'prefix-all' },
+      { q: name }
+    );
+    const asked = JSON.stringify(searchEntities.mock.calls);
+    expect(personNameKey(name)).not.toBeNull();
+    expect(asked).toContain(personNameKey(name));
+  });
+
+  it('finds a name that somebody typed with a company form around it', async () => {
+    const hit = soleTraderHit();
+    const { client } = scriptedMeili({ controls: [CONTROL_A], pages: [page([]), page([hit])] });
+    const { deps } = setup(forms(['123']).repo);
+    const q = 'SC TESTESCU FICTIV,SRL';
+    const result = (
+      await makeGlobalSearch({ ...deps, meiliClient: client }, { q })
+    )._unsafeUnwrap();
+    expect(result.hits.map((found) => found.docKey)).toEqual(['123']);
+    expect(result.searchedFor).toBe('TESTESCU FICTIV');
   });
 
   it('leaves every hit as before when no code of the page is such a form', async () => {
@@ -200,18 +310,22 @@ describe('global search: hits of a natural-person form', () => {
     expect(result.companyContribution).toBe('unavailable');
     expect(result.companyContributionReason).toBe('company_check_unavailable');
     expect(JSON.stringify(result)).not.toMatch(/TESTESCU|Testescu/u);
+    // Nor is either counted.
+    expect(result.estimatedTotalHits).toBe(1);
+    expect(result.facets).toMatchObject([{ value: billHit().docType, count: 1 }]);
+    expect(result.continuation).toEqual({ candidatesReturned: 1, nextOffset: null });
   });
 
   it('masks after the candidate cache: a cached page is masked by the forms read now', async () => {
     const persons: string[] = [];
     const f = forms(persons);
     const { deps, meili } = setup(f.repo, true);
-    const first = (await makeGlobalSearch(deps, { q: 'testescu' }))._unsafeUnwrap();
+    const first = (await makeGlobalSearch(deps, { q: 'testescu vechi' }))._unsafeUnwrap();
     expect(first.hits.find((hit) => hit.docKey === '123')?.title).toBe('TESTESCU FICTIV PFA');
     // The registry now says the code is a natural-person form; the page comes from the cache.
     persons.push('123');
-    const second = (await makeGlobalSearch(deps, { q: 'testescu' }))._unsafeUnwrap();
-    expect(second.hits.find((hit) => hit.docKey === '123')?.title).toBe('TE*****U FI***V PFA');
+    const second = (await makeGlobalSearch(deps, { q: 'testescu vechi' }))._unsafeUnwrap();
+    expect(second.hits.find((hit) => hit.docKey === '123')?.title).toBe('T*** F*** PFA');
     expect(meili.searchEntities).toHaveBeenCalledTimes(1);
     expect(f.asked).toHaveLength(2);
   });
@@ -280,11 +394,11 @@ describe('global search: every field of a masked hit', () => {
   });
 
   it('serves the fields that are not a name as it does for any other hit', async () => {
-    const asRead = (await makeGlobalSearch(setup(forms([]).repo).deps, { q: 'testescu' }))
+    const asRead = (await makeGlobalSearch(setup(forms([]).repo).deps, { q: 'testescu fictiv' }))
       ._unsafeUnwrap()
       .hits.filter((hit) => hit.docKey === '123' || hit.docKey === '789');
     const masked = (
-      await makeGlobalSearch(setup(forms(['123', '789']).repo).deps, { q: 'testescu' })
+      await makeGlobalSearch(setup(forms(['123', '789']).repo).deps, { q: 'testescu fictiv' })
     )
       ._unsafeUnwrap()
       .hits.filter((hit) => hit.docKey === '123' || hit.docKey === '789');

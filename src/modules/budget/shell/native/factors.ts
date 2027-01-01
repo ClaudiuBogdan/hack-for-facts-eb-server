@@ -22,3 +22,42 @@ export const makeNativeBudgetFactors = (
   promotedReader: Pick<FactorSetReaderPort, 'load'>
 ): FactorSource =>
   makeFactorSetSource(promotedReader, NATIVE_FACTOR_SET_ID, NATIVE_FACTOR_SET_DIGEST);
+
+/**
+ * The year whose exchange rates in the pinned set are not final: the average of its first `months`
+ * months. The set says so only in its notes, so this moves together with the pin above.
+ */
+export const NATIVE_OPEN_RATES = { factorSetId: '3', year: 2026, months: 11 } as const;
+
+/** The average exchange rates of one year, as decimal text: lei for one unit. */
+export interface YearlyExchangeRates {
+  readonly year: number;
+  /** How many months from January the average covers; 12 for a finished year. */
+  readonly months: number;
+  readonly ronPerEur: string;
+  readonly ronPerUsd: string;
+}
+
+/** The rates of `year`, or of the newest earlier year that has both. Null: none, or not readable. */
+export const makeNativeExchangeRates =
+  (factors: FactorSource) =>
+  async (year: number): Promise<YearlyExchangeRates | null> => {
+    const [eur, usd] = await Promise.all([
+      factors.yearly('ron_per_eur'),
+      factors.yearly('ron_per_usd'),
+    ]);
+    if (eur.isErr() || usd.isErr() || eur.value === null || usd.value === null) return null;
+    const dollars = usd.value;
+    const newest = Math.max(
+      ...[...eur.value.keys()].filter((known) => known <= year && dollars.has(known))
+    );
+    const ronPerEur = eur.value.get(newest);
+    const ronPerUsd = dollars.get(newest);
+    if (ronPerEur === undefined || ronPerUsd === undefined) return null;
+    return {
+      year: newest,
+      months: newest === NATIVE_OPEN_RATES.year ? NATIVE_OPEN_RATES.months : 12,
+      ronPerEur: ronPerEur.toFixed(),
+      ronPerUsd: ronPerUsd.toFixed(),
+    };
+  };

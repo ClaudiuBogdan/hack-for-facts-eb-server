@@ -860,7 +860,7 @@ d('Parliament golden (live prod)', () => {
       return { total: data.parliamentBills.total, estimated: data.parliamentBills.totalEstimated };
     };
 
-    // billType (initiative-kind badge), prefix on procedure.tip_initiativa. The kernel
+    // billType: who initiated the bill, the value initiativeKind serves. The kernel
     // renders enum filter fields as GraphQL String (literal-union validated server-side).
     const government = await bills('{billType:{eq:"government"}}');
     const parliamentary = await bills('{billType:{eq:"parliamentary"}}');
@@ -917,12 +917,18 @@ d('Parliament golden (live prod)', () => {
     for (const filter of [
       '{status:{eq:"rejected"}}',
       '{status:{eq:"in_progress"}}',
-      '{billType:{eq:"parliamentary"}}',
+      '{billType:{eq:"parliamentary"}, status:{eq:"rejected"}}',
     ]) {
       const bucket = await billsMeta(filter);
       expect(bucket.estimated).toBe(false); // an EXACT count → a genuine filtered subset
       expect(bucket.total).toBeLessThan(baseMeta.total); // strictly smaller than the capped base
     }
+    // The same for billType alone: ignored, this count would be the whole rejected bucket.
+    const parliamentaryRejected = await bills(
+      '{billType:{eq:"parliamentary"}, status:{eq:"rejected"}}'
+    );
+    expect(parliamentaryRejected).toBeGreaterThan(0);
+    expect(parliamentaryRejected).toBeLessThan(rejected);
     // Strict cross-bucket ordering: rejected (exact ~6.4k) < promulgated (larger became-law
     // bucket). A status-ignoring repo returns base for both → equal → this fails.
     expect(await bills('{status:{eq:"rejected"}}')).toBeLessThan(
@@ -2393,7 +2399,7 @@ d('Parliament golden (live prod)', () => {
   /**
    * `filter.groupVote` — the derived group-PLURALITY stance, checked against the
    * ballots themselves. The expectations are COMPUTED from vote_records inside the
-   * test (an independent per-vote argmax, not the repo's EXISTS), so the suite
+   * test (an independent per-vote argmax, not the counts the repo reads), so the suite
    * proves the two agree instead of pinning constants that drift as data loads.
    */
   describe('groupVote — plurality drill-down (live ballots)', () => {
@@ -2499,8 +2505,7 @@ d('Parliament golden (live prod)', () => {
       // The window must actually EXERCISE the tie rule, else this proves nothing.
       expect(ties).toBeGreaterThan(0);
 
-      // nu_a_votat is a stance, not a hole: "the group mostly did not show up" is
-      // expressible and DOES attribute votes.
+      // nu_a_votat is a recorded choice, not a hole: it is the stance of some votes.
       expect((perChoice.get('nu_a_votat') ?? []).length).toBeGreaterThan(0);
     }, 60_000);
 
@@ -2558,21 +2563,6 @@ d('Parliament golden (live prod)', () => {
       // Lower-cased spelling is a DIFFERENT name: zero rows, never a fuzzy hit.
       expect(requireValue(misspelled.parliamentVotes, 'parliamentVotes').edges).toHaveLength(0);
     }, 60_000);
-
-    it('an UNBOUNDED groupVote list resolves null + INVALID_INPUT (no 4.1M-ballot scan)', async () => {
-      const res = await gql<{ parliamentVotes: null }>(
-        `{
-           parliamentVotes(filter:{groupVote:{group:"PSD", choice:pentru}}, first:5) {
-             edges { node { voteKey } }
-           }
-         }`
-      );
-      expect(res.data?.parliamentVotes ?? null).toBeNull();
-      expect(res.errors?.[0]?.message).toContain('groupVote');
-      expect(res.errors?.[0]?.extensions?.code ?? res.errors?.[0]?.extensions?.type).toContain(
-        'INVALID'
-      );
-    }, 30_000);
 
     it('the filtered vote count is NOT the cohesion bar percentage (different denominators)', async () => {
       const cohesion = expectGqlData(
@@ -2658,14 +2648,6 @@ d('Parliament golden (live prod)', () => {
       it('still matches group_name EXACTLY — the lower-cased spelling is a different, empty question', async () => {
         expect(await totalFor(`{group:"psd"}`)).toBe(0);
       }, 60_000);
-
-      it('still REQUIRES a bound (the missing index does not care which reading runs)', async () => {
-        const res = await gql<{ parliamentVotes: null }>(
-          `{ parliamentVotes(filter:{groupVote:{group:"PSD"}}, first:5) { total } }`
-        );
-        expect(res.data?.parliamentVotes ?? null).toBeNull();
-        expect(res.errors?.[0]?.message).toContain('groupVote');
-      }, 30_000);
 
       it('a `choice` with NO `group` is still an error — it does not describe a subset', async () => {
         const res = await gql<{ parliamentVotes: null }>(
@@ -2878,7 +2860,7 @@ d('Parliament golden (live prod)', () => {
       expect(res.errors?.[0]?.message).toContain('kind');
     }, 30_000);
 
-    it('counts a groupVote slice exactly — the count runs the same correlated aggregate', async () => {
+    it('counts a groupVote slice exactly', async () => {
       const filter =
         '{chamber:{eq:"camera_deputatilor"}, voteDate:{between:{from:"2026-01-28", to:"2026-07-28"}}, groupVote:{group:"PSD", choice:pentru}}';
       const page = await votes(filter, 100);

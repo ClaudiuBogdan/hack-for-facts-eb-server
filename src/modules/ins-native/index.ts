@@ -10,14 +10,17 @@
 
 import './shell/db/schema.js';
 
-import { GraphQLError } from 'graphql';
+import { err, type Result } from 'neverthrow';
 
 import {
   appResource,
+  makeConcurrencyGate,
+  retryAfterSecondsOf,
   type GraphqlSlice,
   type KernelMcpResource,
   type KernelMcpTool,
   type AnnualPopulationPort,
+  type ApiError,
   type ProdDatabase,
   type SitemapListSource,
   type SourceContributor,
@@ -37,7 +40,11 @@ import {
 } from './shell/population/admissions.js';
 import { makeInsAnnualPopulationPort } from './shell/population/port.js';
 import { makeInsRepo } from './shell/repo/ins-repo.js';
-import { makeInsReadSession, type InsReadSession } from './shell/repo/read-session.js';
+import {
+  INS_OPERATION_PLACES,
+  makeInsReadSession,
+  type InsReadSession,
+} from './shell/repo/read-session.js';
 import { makeInsSitemapSources } from './shell/repo/sitemap-keys.js';
 
 import type { AnnualPopulationAdmission } from './core/annual-population.js';
@@ -62,6 +69,8 @@ export interface InsNativeModuleDeps {
 export interface InsNativeModule {
   readonly repo: InsRepo;
   readonly createReadSession: () => InsReadSession;
+  /** The session of one GraphQL operation: it waits for one of `INS_OPERATION_PLACES`. */
+  readonly createOperationSession: () => InsReadSession;
   /** Kernel population port bound to this module's admitted publications (X/F6). */
   readonly population: AnnualPopulationPort;
   readonly graphqlSlice: GraphqlSlice;
@@ -78,9 +87,11 @@ export const INS_NATIVE_SOURCE = 'ins';
 export const makeInsNativeModule = (deps: InsNativeModuleDeps): InsNativeModule => {
   const repo = deps.repo ?? makeInsRepo(deps.db);
   const clientBaseUrl = deps.clientBaseUrl ?? 'https://transparenta.eu';
+  const places = makeConcurrencyGate(INS_OPERATION_PLACES);
   return {
     repo,
     createReadSession: () => makeInsReadSession(deps.db),
+    createOperationSession: () => makeInsReadSession(deps.db, places),
     population: makeInsAnnualPopulationPort({
       db: deps.db,
       admission: deps.populationAdmission ?? NATIVE_MAP_POPULATION_ADMISSION,
@@ -95,22 +106,18 @@ export const makeInsNativeModule = (deps: InsNativeModuleDeps): InsNativeModule 
       repo,
       ...(deps.territoryForCui === undefined ? {} : { territoryForCui: deps.territoryForCui }),
       ...(deps.repo === undefined && {
-        repoForContext: async (context: unknown): Promise<InsRepo> => {
+        repoForContext: async (context: unknown): Promise<Result<InsRepo, ApiError>> => {
           const session = (context as { insReadSession?: InsReadSession } | null)?.insReadSession;
-          if (session === undefined) {
-            throw new GraphQLError('INS operation session unavailable', {
-              extensions: { code: 'SERVICE_UNAVAILABLE' },
+          if (session === undefined)
+            return err({
+              type: 'ServiceUnavailable',
+              message: 'INS operation session unavailable',
             });
-          }
-          const result = await session.getRepo();
-          if (result.isErr()) {
-            throw new GraphQLError(result.error.message, {
-              extensions: {
-                code: result.error.type === 'Timeout' ? 'TIMEOUT' : 'SERVICE_UNAVAILABLE',
-              },
-            });
-          }
-          return result.value;
+          return (await session.getRepo()).mapErr((error) =>
+            error.type === 'Timeout' || retryAfterSecondsOf(error) !== undefined
+              ? error
+              : { type: 'ServiceUnavailable', message: error.message }
+          );
         },
       }),
     }),

@@ -38,6 +38,7 @@ import {
   mapSector,
   type ReportRow,
 } from './mappers.js';
+import { readServableCodes } from './servable-entities.js';
 import { EXECUTION_REPORT_TYPE_LABELS } from '../../core/constants.js';
 import { budgetReportFilterSpec } from '../../core/filters.js';
 
@@ -281,7 +282,7 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
       if (q.search !== undefined && q.search.trim() !== '') {
         const pattern = `%${q.search.replace(/[\\%_]/gu, (m) => `\\${m}`)}%`;
         query = query.where(
-          sql<SqlBool>`fs.source_code ilike ${pattern} escape '\\' or fs.source_description ilike ${pattern} escape '\\'`
+          sql<SqlBool>`(fs.source_code ilike ${pattern} escape '\\' or fs.source_description ilike ${pattern} escape '\\')`
         );
       }
       const rows = await query.orderBy('fs.source_id', 'asc').execute();
@@ -375,6 +376,7 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
     if (asOfR.isErr()) return err(asOfR.error);
     const { latestLoadedYear, latestCompleteYear } = asOfR.value;
     try {
+      if (!(await readServableCodes(db, [cui])).has(cui)) return ok(null);
       // The entity's own default report type drives the slice (its canonical view).
       const ent = await db
         .selectFrom('core.public_entities as e')
@@ -447,6 +449,7 @@ export const makeCatalogReads = (ctx: BudgetRepoContext) => {
     const cui = normalizeCui(rawCui);
     if (cui === null) return err(invalidInput('invalid CUI format', 'cui'));
     try {
+      if (!(await readServableCodes(db, [cui])).has(cui)) return ok(null);
       // One index probe on the annual MV (idx_..._entity_year).
       const row = await db
         .selectFrom(execMvName('YEAR'))

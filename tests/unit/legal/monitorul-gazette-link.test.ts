@@ -1,16 +1,18 @@
 /**
  * `LegalAct.gazetteLink`: the one gazette issue proven to have published an act,
- * read by act id, in one batch.
+ * read by act id, in one batch. `MoActPublication.issue`: the issues of a page, in one read.
  */
-import { ok } from 'neverthrow';
+import { err, ok, type Result } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { makeMonitorulResolvers } from '@/modules/legal/mo/graphql.js';
 import { mapGazetteLink, mapIssue, type MoIssueRow } from '@/modules/legal/mo/mappers.js';
+import { databaseError, type ApiError } from '@/modules/shared/index.js';
 
 import type { LegalAct } from '@/modules/legal/core/types.js';
 import type { MonitorulRepo } from '@/modules/legal/mo/ports.js';
-import type { MoGazetteLink } from '@/modules/legal/mo/types.js';
+import type { MoActPublication, MoGazetteLink, MoIssue } from '@/modules/legal/mo/types.js';
+import type { GraphQLError } from 'graphql';
 
 const issueRow: MoIssueRow = {
   mo_issue_id: '501',
@@ -79,6 +81,46 @@ describe('LegalAct.gazetteLink', () => {
     expect(first?.proof).toBe('archive');
     expect(second).toBeNull();
     expect(linkBatches).toEqual([['7', '9']]);
+  });
+});
+
+describe('MoActPublication.issue', () => {
+  const issues = async (answer: Result<readonly MoIssue[], ApiError>) => {
+    const reads: (readonly string[])[] = [];
+    const { MoActPublication: fields } = makeMonitorulResolvers({
+      repo: {
+        getIssuesByIds: async (ids: readonly string[]) => {
+          reads.push(ids);
+          return answer;
+        },
+      } as unknown as MonitorulRepo,
+      base: {} as never,
+      coverage: {} as never,
+      registry: {} as never,
+    }) as {
+      MoActPublication: { issue: (parent: MoActPublication) => Promise<MoIssue | null> };
+    };
+    const of = (moIssueId: string | null) => fields.issue({ moIssueId } as MoActPublication);
+    const got = await Promise.allSettled([of('501'), of('502'), of('501'), of(null)]);
+    return {
+      reads,
+      got: got.map((g) =>
+        g.status === 'fulfilled' ? g.value : (g.reason as GraphQLError).extensions['code']
+      ),
+    };
+  };
+
+  it('reads the issues of a page in one read', async () => {
+    expect(await issues(ok([issue]))).toEqual({
+      reads: [['501', '502']],
+      got: [issue, null, issue, null],
+    });
+  });
+
+  it('says that the read failed, not that there is no issue', async () => {
+    const { got } = await issues(err(databaseError('getIssuesByIds failed')));
+    const failed = 'INTERNAL_SERVER_ERROR';
+    expect(got).toEqual([failed, failed, failed, null]);
   });
 });
 

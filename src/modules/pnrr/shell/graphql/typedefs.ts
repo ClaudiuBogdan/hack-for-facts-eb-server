@@ -409,11 +409,15 @@ const objectsAndQuery = /* GraphQL */ `
     allocatedEur: Money
   }
 
-  "A public MIPE project-progress observation. Progress fields are ratios: 1 means 100%."
+  """
+  A PNRR project from the ministry's progress list (MIPE). The list can give one project in several rows, one per measure or funding source. totalValueRon, euContributionRon, nationalPublicValueRon, vatRon and ineligibleValueRon are the sums of its rows. Any other value is null when the rows differ; only the title, the locality and the source ids then come from one of the rows. In pnrrProjectHistory every item is a single row. Progress fields are ratios: 1 means 100%.
+  """
   type PnrrProject {
     projectKey: ID!
     projectKeyVersion: String!
     sourceObservationId: ID!
+    "How many rows of the ministry's list this answer adds up; 1 for each item of pnrrProjectHistory. A row that only repeats another row's money is not added up."
+    sourceRowCount: Int!
     snapshotId: ID!
     snapshotDate: Date!
     endpointName: String!
@@ -650,6 +654,7 @@ const objectsAndQuery = /* GraphQL */ `
     label: String
     count: Int!
   }
+  "Counts of projects, not of rows. A project counts once under every value that one of its matching rows has, so a list can add up to more than totalCount."
   type PnrrProjectFacets {
     totalCount: Int!
     components: [PnrrProjectFacetValue!]!
@@ -851,6 +856,7 @@ const objectsAndQuery = /* GraphQL */ `
       after: String
       assertReleaseId: ID
     ): PnrrCommitmentConnection!
+    "Current projects. A project is found when one of its rows matches the whole filter."
     pnrrProjects(
       filter: PnrrProjectsFilter
       first: Int = 20

@@ -12,6 +12,7 @@ import { Value } from '@sinclair/typebox/value';
 import { err, ok, type Result } from 'neverthrow';
 
 import {
+  databaseError,
   invalidInput,
   MAX_PAGE_SIZE,
   notFound,
@@ -40,6 +41,7 @@ import {
 
 import type {
   DaPurchaseFilter,
+  DaPurchaseListRecords,
   DaReleaseReader,
   DaReleaseRepo,
   DaTotalsRecords,
@@ -85,10 +87,14 @@ export interface DaReleaseStatus {
   readonly privacyAsOf: string | null;
 }
 
-export interface DaPurchasePage extends DaEnvelope {
+/** One page of purchases, uncounted. */
+export interface DaPurchaseRows extends DaEnvelope {
   readonly items: readonly DaPurchase[];
   readonly page: number;
   readonly pageSize: number;
+}
+
+export interface DaPurchasePage extends DaPurchaseRows {
   /** Exact unless `totalCapped`, then a lower bound (DA_LIST_MAX_DEPTH). */
   readonly total: number;
   readonly totalCapped: boolean;
@@ -259,10 +265,19 @@ export const daReleaseStatus = async (deps: DaReleaseDeps): Promise<DaReleaseSta
     : { enabled: false, dataAsOf: null, privacyEnforced, privacyAsOf };
 };
 
-export const listDaPurchases = async (
+interface DaListRequest {
+  readonly filter?: unknown;
+  readonly sort?: string | null;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+const readPurchases = async <T>(
   deps: DaReleaseDeps,
-  request: { filter?: unknown; sort?: string | null; page: number; pageSize: number }
-): Promise<Result<DaPurchasePage, ApiError>> => {
+  request: DaListRequest,
+  withTotal: boolean,
+  answer: (page: DaPurchaseRows, records: DaPurchaseListRecords) => Result<T, ApiError>
+): Promise<Result<T, ApiError>> => {
   const filter = validateDaFilter(request.filter);
   if (filter.isErr()) return err(filter.error);
   const sort = request.sort ?? 'finalizationDesc';
@@ -276,23 +291,42 @@ export const listDaPurchases = async (
       sort: sort as DaListSort,
       page: request.page,
       pageSize: request.pageSize,
+      withTotal,
     });
     if (records.isErr()) return err(records.error);
     const items = mapAll(records.value.rows, (row) => toPurchase(row));
     if (items.isErr()) return err(items.error);
-    const reached = offsetFor(request) + items.value.length;
-    return ok({
-      ...envelope,
-      items: items.value,
-      page: request.page,
-      pageSize: request.pageSize,
-      total: records.value.total,
-      totalCapped: records.value.capped,
-      // A capped total is DA_LIST_MAX_DEPTH, the last row a page may reach.
-      hasMore: reached < records.value.total,
-    });
+    const { page, pageSize } = request;
+    return answer({ ...envelope, items: items.value, page, pageSize }, records.value);
   });
 };
+
+/** One page of purchases and how many match. */
+export const listDaPurchases = (
+  deps: DaReleaseDeps,
+  request: DaListRequest
+): Promise<Result<DaPurchasePage, ApiError>> =>
+  readPurchases(deps, request, true, (rows, { total, capped }) =>
+    total === null
+      ? err(databaseError('Direct acquisitions list returned no total.'))
+      : ok({
+          ...rows,
+          total,
+          totalCapped: capped,
+          // A capped total is DA_LIST_MAX_DEPTH, the last row a page may reach.
+          hasMore: offsetFor(request) + rows.items.length < total,
+        })
+  );
+
+/**
+ * One page of purchases for a reader that shows no total: the count reads every purchase that
+ * matches, up to the list's depth, where the page reads its own rows.
+ */
+export const listDaPurchaseRows = (
+  deps: DaReleaseDeps,
+  request: DaListRequest
+): Promise<Result<DaPurchaseRows, ApiError>> =>
+  readPurchases(deps, request, false, (rows) => ok(rows));
 
 export const getDaPurchase = async (
   deps: DaReleaseDeps,

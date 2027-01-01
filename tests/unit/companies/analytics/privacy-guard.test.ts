@@ -36,6 +36,12 @@ import {
 import type { CompanyAnalysisError } from '@/modules/companies/core/analytics-types.js';
 import type { Result } from 'neverthrow';
 
+/** The one sentence of every refusal without a named release: it never says the cause. */
+const UNAVAILABLE = 'company statistics are not available now; try again later';
+/** The one sentence of every refusal of a named release. */
+const pinUnavailable = (releaseId: string): string =>
+  `companies analytics release ${releaseId} is no longer available; re-read companyAnalysisRelease and repeat the request`;
+
 const ACTIVE = releaseRow(7, DATASET.companies, DATASET.statements);
 const HISTORICAL = releaseRow(6, DATASET.companies, DATASET.statements);
 
@@ -43,7 +49,14 @@ const setup = (privacy: FakePrivacy = fakePrivacy(), active = ACTIVE, retained =
   const engine = makeInMemoryEngine(DATASET.companies, DATASET.statements, retained);
   const releases = fakeReleases(active, [HISTORICAL], privacy);
   const labels = fakeLabels({ '100': 'ALFA SRL' });
-  return { engine, releases, labels, privacy, deps: analyticsDeps(engine, releases, labels) };
+  const refusals: string[] = [];
+  const deps = {
+    ...analyticsDeps(engine, releases, labels),
+    guardRefused: (cause: string) => {
+      refusals.push(cause);
+    },
+  };
+  return { engine, releases, labels, privacy, refusals, deps };
 };
 
 type Answer = (
@@ -100,8 +113,7 @@ describe('privacy epoch guard on every answer', () => {
       const error = (await answer(s.deps, {}))._unsafeUnwrapErr();
       expect(error).toEqual({
         type: 'ServiceUnavailable',
-        message:
-          'the active companies analytics release was withdrawn after a privacy change; retry once a refreshed release is published',
+        message: UNAVAILABLE,
       });
       expect(s.engine.calls).toEqual([]);
       expect(s.labels.calls).toEqual([]);
@@ -109,13 +121,13 @@ describe('privacy epoch guard on every answer', () => {
   );
 
   it.each(ANSWERS)(
-    '%s: a pinned release withdrawn after a privacy change is a release error',
+    '%s: a pinned release that no longer answers is a release error',
     async (_name, answer) => {
       for (const pin of ['7', '6']) {
         const s = setup(fakePrivacy({ epoch: '3' }));
         const error = (await answer(s.deps, { release: pin }))._unsafeUnwrapErr();
         expect(error).toMatchObject({ type: 'InvalidInput', field: 'release' });
-        expect(error.message).toContain(`release ${pin} was withdrawn after a privacy change`);
+        expect(error.message).toBe(pinUnavailable(pin));
         expect(s.engine.calls).toEqual([]);
       }
     }
@@ -150,7 +162,7 @@ describe('privacy epoch guard on every answer', () => {
       const error = (await answer(s.deps, {}))._unsafeUnwrapErr();
       expect(error).toEqual({
         type: 'ServiceUnavailable',
-        message: 'companies analytics cannot confirm the current privacy state; retry later',
+        message: UNAVAILABLE,
       });
       expect(JSON.stringify(error)).not.toContain('ECONNREFUSED');
       expect(s.engine.calls).toEqual([]);
@@ -168,11 +180,18 @@ describe('privacy epoch guard on every answer', () => {
   it('never serves a release that carries no privacy epoch', async () => {
     const unguarded = releaseRow(7, DATASET.companies, DATASET.statements, { privacyEpoch: null });
     const active = setup(fakePrivacy(), unguarded);
-    expect((await companyAnalysisStats(active.deps, {}))._unsafeUnwrapErr()).toMatchObject({
+    expect((await companyAnalysisStats(active.deps, {}))._unsafeUnwrapErr()).toEqual({
       type: 'ServiceUnavailable',
+      message:
+        'the active companies analytics release cannot be served: release metadata is incomplete',
     });
     const pinned = await companyAnalysisStats(active.deps, { release: '7' });
-    expect(pinned._unsafeUnwrapErr()).toMatchObject({ type: 'InvalidInput', field: 'release' });
+    expect(pinned._unsafeUnwrapErr()).toEqual({
+      type: 'InvalidInput',
+      message:
+        'companies analytics release 7 cannot be served (release metadata is incomplete); re-read companyAnalysisRelease and repeat the request',
+      field: 'release',
+    });
     expect(active.privacy.reads).toBe(0);
   });
 
@@ -192,8 +211,7 @@ describe('the current ONRC source guard (same epoch, moved source)', () => {
       const s = setup(fakePrivacy({ onrc: currentPublication({ editionId: '43' }) }));
       expect((await answer(s.deps, {}))._unsafeUnwrapErr()).toEqual({
         type: 'ServiceUnavailable',
-        message:
-          'the active companies analytics release was exported from an ONRC edition that is no longer the published source; retry once a refreshed release is published',
+        message: UNAVAILABLE,
       });
       expect(s.engine.calls).toEqual([]);
       expect(s.labels.calls).toEqual([]);
@@ -204,9 +222,7 @@ describe('the current ONRC source guard (same epoch, moved source)', () => {
     const s = setup(fakePrivacy({ onrc: currentPublication({ publicationEpoch: '4' }) }));
     const error = (await answer(s.deps, { release: '7' }))._unsafeUnwrapErr();
     expect(error).toMatchObject({ type: 'InvalidInput', field: 'release' });
-    expect(error.message).toBe(
-      'companies analytics release 7 was exported from an ONRC edition that is no longer the published source; re-read companyAnalysisRelease and repeat the request'
-    );
+    expect(error.message).toBe(pinUnavailable('7'));
     expect(s.engine.calls).toEqual([]);
   });
 
@@ -223,9 +239,8 @@ describe('the current ONRC source guard (same epoch, moved source)', () => {
     ['another privacy policy', { privacyPolicyVersion: 'onrc-privacy-v2' }],
   ] as const)('refuses a current source that is %s', async (_label, over) => {
     const s = setup(fakePrivacy({ onrc: currentPublication(over) }));
-    expect((await companyAnalysisStats(s.deps, {}))._unsafeUnwrapErr().message).toContain(
-      'no longer the published source'
-    );
+    expect((await companyAnalysisStats(s.deps, {}))._unsafeUnwrapErr().message).toBe(UNAVAILABLE);
+    expect(s.refusals).toEqual(['source_moved']);
     expect(s.engine.calls).toEqual([]);
   });
 
@@ -237,11 +252,58 @@ describe('the current ONRC source guard (same epoch, moved source)', () => {
         if (index === 1) s.privacy.onrc = currentPublication({ editionId: '43' });
       };
       const result = await answer(s.deps, {});
-      expect(result._unsafeUnwrapErr().message).toContain('no longer the published source');
+      expect(result._unsafeUnwrapErr().message).toBe(UNAVAILABLE);
+      expect(s.refusals).toEqual(['source_moved']);
       expect(s.engine.calls.length).toBeGreaterThan(0);
       expect(JSON.stringify(result)).not.toContain('9007199254741973.32');
     }
   );
+});
+
+describe('what a refusal says, and what only the log is told', () => {
+  const CAUSES: readonly (readonly [string, Partial<FakePrivacy>])[] = [
+    ['state_unreadable', { fail: true }],
+    ['state_not_current', { inRecovery: true }],
+    ['epoch_moved', { epoch: '1' }],
+    ['source_moved', { onrc: currentPublication({ editionId: '43' }) }],
+  ];
+
+  it('every cause answers one sentence; the cause is told once, as a fixed code', async () => {
+    for (const [cause, over] of CAUSES) {
+      const s = setup(fakePrivacy(over));
+      const error = (await companyAnalysisStats(s.deps, {}))._unsafeUnwrapErr();
+      expect(error).toEqual({ type: 'ServiceUnavailable', message: UNAVAILABLE });
+      expect(s.refusals).toEqual([cause]);
+    }
+  });
+
+  it('a named release that no longer answers has one sentence of its own, with the same codes', async () => {
+    for (const [cause, over] of CAUSES.slice(2)) {
+      const s = setup(fakePrivacy(over));
+      const error = (await companyAnalysisStats(s.deps, { release: '6' }))._unsafeUnwrapErr();
+      expect(error).toEqual({
+        type: 'InvalidInput',
+        message: pinUnavailable('6'),
+        field: 'release',
+      });
+      expect(s.refusals).toEqual([cause]);
+    }
+  });
+
+  it('a named release keeps the general sentence while the current state is not known', async () => {
+    for (const [cause, over] of CAUSES.slice(0, 2)) {
+      const s = setup(fakePrivacy(over));
+      const error = (await companyAnalysisStats(s.deps, { release: '6' }))._unsafeUnwrapErr();
+      expect(error).toEqual({ type: 'ServiceUnavailable', message: UNAVAILABLE });
+      expect(s.refusals).toEqual([cause]);
+    }
+  });
+
+  it('an answer that is served tells the log nothing', async () => {
+    const s = setup();
+    expect((await companyAnalysisStats(s.deps, {})).isOk()).toBe(true);
+    expect(s.refusals).toEqual([]);
+  });
 });
 
 describe('confirmServedAnalysis (the GraphQL operation’s final decision)', () => {
@@ -255,17 +317,13 @@ describe('confirmServedAnalysis (the GraphQL operation’s final decision)', () 
   });
 
   it.each([
-    ['a privacy change', { epoch: '1' }, 'withdrawn after a privacy change'],
-    [
-      'a source event',
-      { onrc: currentPublication({ editionId: '43' }) },
-      'no longer the published source',
-    ],
-  ] as const)('types %s as a release error, for the active release too', async (_l, over, text) => {
+    ['a moved epoch', { epoch: '1' }],
+    ['a source event', { onrc: currentPublication({ editionId: '43' }) }],
+  ] as const)('types %s as a release error, for the active release too', async (_l, over) => {
     const s = setup(fakePrivacy(over));
     const error = (await confirmServedAnalysis(s.deps, '7'))._unsafeUnwrapErr();
     expect(error).toMatchObject({ type: 'InvalidInput', field: 'release' });
-    expect(error.message).toContain(text);
+    expect(error.message).toBe(pinUnavailable('7'));
   });
 
   it('types a release no longer published as a release error, and an unreadable state as unavailable', async () => {
@@ -277,7 +335,7 @@ describe('confirmServedAnalysis (the GraphQL operation’s final decision)', () 
     const down = setup(fakePrivacy({ fail: true }));
     expect((await confirmServedAnalysis(down.deps, '7'))._unsafeUnwrapErr()).toEqual({
       type: 'ServiceUnavailable',
-      message: 'companies analytics cannot confirm the current privacy state; retry later',
+      message: UNAVAILABLE,
     });
     expect((await confirmServedAnalysis(null, '7'))._unsafeUnwrapErr().type).toBe(
       'ServiceUnavailable'

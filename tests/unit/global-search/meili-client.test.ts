@@ -467,7 +467,7 @@ describe('readGenerationControl', () => {
   const read = async () => client.readGenerationControl?.('entities');
 
   it('uses only the fixed internal request and returns the complete writer control', async () => {
-    expect(header.sha256).toBe('f8911e807abd2b48fd4869b1946f4d43cbe860086fcd1ba4dee7163ce13d7f5b');
+    expect(header.sha256).toBe('0bc00813c1cdf676f74213bdc216355ff8ee4c28b6e3fb77f503dd8d523b480e');
     expect(createHash('sha256').update(JSON.stringify(payload)).digest('hex')).toBe(header.sha256);
     fetchSpy.mockResolvedValue(jsonResponse({ hits: [control] }));
     const configured = makeMeiliClient({ host: HOST, apiKey: KEY, policy: 'prefix-all' });

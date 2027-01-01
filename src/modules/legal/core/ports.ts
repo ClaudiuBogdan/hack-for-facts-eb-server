@@ -206,9 +206,9 @@ export interface LegalActsRepo extends LegalRepoBase {
     documentId: string
   ): Promise<Result<string | null, ApiError>>;
   /**
-   * legal_v2 source only: each act's Felul placement in the current published insights layer,
-   * read with that layer's own weak bases in one statement. Acts the layer does not place are
-   * absent (decision 2026-12-04: they are CLOSED).
+   * legal_v2 source only: each act's Felul placement in the current published insights layer, else
+   * the class given to an act loaded after it, read with that layer's own weak bases in one
+   * statement. Acts neither places are absent (decision 2026-12-04: they are CLOSED).
    */
   felulForActs?(
     actIds: readonly string[]

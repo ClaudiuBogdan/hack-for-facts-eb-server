@@ -175,13 +175,14 @@ describe('redesign GraphQL security policy', () => {
   });
 
   it.each([
+    ['courtAuditReports', 'courtAuditReports'],
     ['electionUatTable', 'electionUatTable'],
     ['legalSearch', 'legalSearch'],
     ['parliamentSpeechSearch', 'parliamentSpeechSearch'],
     ['parliamentStenogramSessions', 'parliamentStenogramSessions(q: "a")'],
   ])('allows four reads of %s in one operation, and other fields beside them', (name, field) => {
     const schema = buildSchema(
-      'type Query { electionUatTable: Int, legalSearch: Int, parliamentSpeechSearch: Int, parliamentStenogramSessions(q: String): Int, other: Int }'
+      'type Query { courtAuditReports: Int, electionUatTable: Int, legalSearch: Int, parliamentSpeechSearch: Int, parliamentStenogramSessions(q: String): Int, other: Int }'
     );
     const reads = (count: number) =>
       Array.from({ length: count }, (_, i) => `r${String(i)}: ${field}`).join(' ');
