@@ -85,6 +85,17 @@ entity and chart defaults retain their behavior. Grouped-map input adapters must
 reject ambiguous legacy labels/multiple members and must not infer the new
 interval operation from the old `aggregation` property.
 
+A map keeps its other series when one INS selection cannot be used. That series
+has no values, and one `INS_MAP_SELECTION_REFUSED` warning carries its `seriesId`;
+`details.reason` says what to choose again. This holds for a saved map, a public
+map and a grouped-series request alike. It covers only what neither a retry nor a
+running load can cure: the form of the selection, its period included; a dataset,
+member, unit or frequency that INS does not offer; and a reduction over mixed or
+unknown currency regimes. A valid period without observations is no refusal: its
+cells say what is missing. A dataset that is known but not loaded, an unready
+publication, unusable map boundaries, a deadline and a failed read still fail the
+whole request.
+
 SQL statement batching also respects PostgreSQL's 65,535 bind-parameter limit.
 Long range selections reduce the number of territory branches per statement;
 ordinary short selections retain 40. The complete 1,000-period selection was
