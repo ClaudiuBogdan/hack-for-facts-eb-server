@@ -455,6 +455,72 @@ const factReads = (statements: readonly string[], needle: string): string[] =>
 
 type Read = (repo: PnrrRepository) => Promise<Result<unknown, ApiError>>;
 
+describe('County names under the active PNRR release', () => {
+  it.each([
+    ['projects', READY_MIPE, 'api_release_progress_v1'],
+    ['payments', LEGACY_SCRIPT, 'api_payments'],
+  ] as const)(
+    'binds a folded match and ranks the whole name before limiting %s',
+    async (_label, binding, relation) => {
+      const { repo, statements, parameters } = scriptedRepo(binding);
+      const result = await repo.resolveDimension('county', 'Mures', 1);
+      expect(result.isOk()).toBe(true);
+      const [query] = factReads(statements, relation);
+      expect(query).toMatch(/county_name ~ .*order by bool_or.*desc, p\.county_siruta limit/u);
+      const args = parameters[statements.indexOf(query!)]!;
+      const pattern = String(args.at(-3));
+      const exact = String(args.at(-2));
+      expect(args.at(-1)).toBe(1);
+      expect('MARAMUREȘ').toMatch(new RegExp(pattern, 'u'));
+      expect('MARAMUREȘ').not.toMatch(new RegExp(exact, 'u'));
+      for (const name of ['Mureș', 'Mureş', 'MURES', 'MUREȘ']) {
+        expect(name).toMatch(new RegExp(exact, 'u'));
+      }
+      if (binding === READY_MIPE) {
+        expect(legacyOrPrivateReads(statements)).toEqual([]);
+        expect(args).toContain(MIPE_RELEASE_ID);
+      }
+    }
+  );
+
+  it('keeps the correct full label unique across the 41 counties and Bucharest', async () => {
+    // Public county labels. Check bound patterns here, independently of SQL ordering above.
+    const labels = [
+      'ALBA|ARAD|ARGEȘ|BACĂU|BIHOR|BISTRIȚA-NĂSĂUD|BOTOȘANI',
+      'BRAȘOV|BRĂILA|BUZĂU|CARAȘ-SEVERIN|CLUJ|CONSTANȚA|COVASNA',
+      'CĂLĂRAȘI|DOLJ|DÂMBOVIȚA|GALAȚI|GIURGIU|GORJ|HARGHITA',
+      'HUNEDOARA|IALOMIȚA|IAȘI|ILFOV|MARAMUREȘ|MEHEDINȚI|MUNICIPIUL BUCUREȘTI',
+      'MUREȘ|NEAMȚ|OLT|PRAHOVA|SATU MARE|SIBIU|SUCEAVA',
+      'SĂLAJ|TELEORMAN|TIMIȘ|TULCEA|VASLUI|VRANCEA|VÂLCEA',
+    ]
+      .join('|')
+      .split('|');
+    expect(labels).toHaveLength(42);
+    for (const label of labels) {
+      const lower = label.toLowerCase();
+      for (const q of new Set([
+        lower,
+        lower.normalize('NFD').replace(/\p{M}/gu, ''),
+        lower.replaceAll('ș', 'ş').replaceAll('ț', 'ţ'),
+      ])) {
+        const { repo, statements, parameters } = scriptedRepo(READY_MIPE);
+        const result = await repo.resolveDimension('county', q, 1);
+        expect(result.isOk()).toBe(true);
+        const [query] = factReads(statements, 'api_release_progress_v1');
+        const exact = new RegExp(String(parameters[statements.indexOf(query!)]!.at(-2)), 'u');
+        expect(labels.filter((name) => exact.test(name))).toEqual([label]);
+      }
+    }
+  });
+
+  it('does not turn a query made of combining marks into a match for every county', async () => {
+    const { repo, statements, parameters } = scriptedRepo(READY_MIPE);
+    await repo.resolveDimension('county', '\u0306', 3);
+    const [query] = factReads(statements, 'api_release_progress_v1');
+    expect(parameters[statements.indexOf(query!)]).toContain('%\u0306%');
+  });
+});
+
 describe('PNRR county payment evidence', () => {
   const county = {
     county_name: 'Example',

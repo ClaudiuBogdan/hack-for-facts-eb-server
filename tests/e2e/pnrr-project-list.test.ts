@@ -4,7 +4,7 @@
  * project with several rows is one project with the money of all of them. The relations are
  * stand-ins with the columns the reader names; every row is invented.
  */
-import { Kysely, PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it as vitestIt } from 'vitest';
 
@@ -166,6 +166,35 @@ const computedRows = async (): Promise<number> => {
   expect(computing.length).toBeGreaterThan(0);
   return Math.max(...computing.map((node) => Number(node['Actual Rows'])));
 };
+
+it('prefers the exact county in legacy payments and scoped MIPE progress', async () => {
+  const trx = await new Kysely<ProdDatabase>({ dialect: new PostgresDialect({ pool: pool! }) })
+    .startTransaction()
+    .execute();
+  try {
+    const countyRepo = makePnrrRepo(trx);
+    const matches = async (term: string, limit: number) =>
+      (await countyRepo.resolveDimension('county', term, limit))._unsafeUnwrap();
+    await sql`create table pnrr.api_payments (county_siruta text, county_name text)`.execute(trx);
+    await sql`insert into pnrr.api_payments values ('243', 'Maramureș'), ('261', 'Mureş')`.execute(
+      trx
+    );
+    await sql`insert into pnrr.stored (county_siruta, county_name, release_id, release_lane, record_kind)
+      values ('243','MARAMUREȘ',${RELEASE},'mipe_projects','project_progress'),
+             ('261','MUREȘ',${RELEASE},'mipe_projects','project_progress'),
+             ('001','MUREȘ','another','mipe_projects','project_progress')`.execute(trx);
+    for (const scoped of [false, true]) {
+      if (scoped) await sql.raw(activate).execute(trx);
+      for (const term of ['Mures', 'Mureș', 'Mureş'])
+        expect(await matches(term, 1)).toMatchObject([
+          { value: '261', label: scoped ? 'MUREȘ' : 'Mureş' },
+        ]);
+      expect((await matches('Mures', 2)).map((hit) => hit.value)).toEqual(['261', '243']);
+    }
+  } finally {
+    await trx.rollback().execute();
+  }
+});
 
 it('gives each project of the older readers once, but a shared envelope twice, as the join does', async () => {
   const expected = (await storedKeys('true')).flatMap((key) =>

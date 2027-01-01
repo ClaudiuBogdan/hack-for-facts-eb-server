@@ -27,6 +27,9 @@ import {
   databaseError,
   decodeCursor,
   filterHash,
+  FOLDED_PATTERN_MAX,
+  foldDiacritics,
+  foldedPattern,
   fhashFor,
   invalidInput,
   isWithheldOrganizationIdentifier,
@@ -3779,14 +3782,34 @@ export const makePnrrRepo = (
       return err(withheldForMipeRelease(`${dim} resolution`));
     }
     try {
-      if (scopedReleaseId !== null && dim === 'county') {
+      if (dim === 'county') {
+        // C-locale ILIKE cannot pair ș and Ș. Retain the literal search for blank or
+        // overlong input instead of broadening it to an empty or truncated pattern.
+        const term = foldDiacritics(q);
+        const folded =
+          term.length > 0 && term.length <= FOLDED_PATTERN_MAX ? foldedPattern(term) : null;
+        const matches =
+          folded === null
+            ? sql`p.county_name ilike ${pattern} escape '\\'`
+            : sql`p.county_name ~ ${folded}`;
+        const source =
+          scopedReleaseId === null
+            ? sql`pnrr.api_payments p where true`
+            : progressRows(scopedReleaseId);
+        // Keep legitimate substrings, but put Mureș before Maramureș even at limit 1.
+        const exactFirst =
+          folded === null ? sql`` : sql`bool_or(p.county_name ~ ${'^' + folded + '$'}) desc,`;
         const scoped = await sql<{ value: string; label: string | null }>`
+          with county_labels as materialized (
+            select distinct p.county_siruta, p.county_name
+            from ${source}
+              and p.county_siruta is not null
+          )
           select p.county_siruta as value, max(p.county_name) as label
-          from ${progressRows(scopedReleaseId)}
-            and p.county_siruta is not null
-            and p.county_name ilike ${pattern} escape '\\'
+          from county_labels p
+          where ${matches}
           group by p.county_siruta
-          order by p.county_siruta
+          order by ${exactFirst} p.county_siruta
           limit ${capped}
         `.execute(db);
         return ok(
@@ -3847,24 +3870,6 @@ export const makePnrrRepo = (
             .execute();
           return ok(
             rows.map((r) => ({ dim, value: r.value, label: r.label ?? r.value, score: null }))
-          );
-        }
-        case 'county': {
-          const rows = await db
-            .selectFrom('pnrr.api_payments as p')
-            .select([
-              'p.county_siruta as value',
-              sql<string | null>`max(p.county_name)`.as('label'),
-            ])
-            .where('p.county_siruta', 'is not', null)
-            .where(sql<boolean>`p.county_name ilike ${pattern} escape '\\'`)
-            .groupBy('p.county_siruta')
-            .limit(capped)
-            .execute();
-          return ok(
-            rows
-              .filter((r): r is { value: string; label: string | null } => r.value !== null)
-              .map((r) => ({ dim, value: r.value, label: r.label ?? r.value, score: null }))
           );
         }
         default:
