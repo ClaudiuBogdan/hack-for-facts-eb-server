@@ -114,13 +114,36 @@ export const search = async (
   };
 };
 
+/** The capture time of the catalogue file that lists the dataset; null when not in the manifest. */
+const catalogueCapturedAtOf = async (
+  trx: Trx,
+  release: Release,
+  code: string
+): Promise<string | null> => {
+  const { rows } = await sql<{ captured_at: unknown }>`
+    select jsonb_path_query_first(
+             p.manifest,
+             '$[*] ? (@.key == $key).capturedAt',
+             jsonb_build_object(
+               'key', case d.family when 'main' then 'flows.xml' when 'comext' then 'ds.xml' end
+             )
+           ) as captured_at
+    from eurostat.dataset d
+    join eurostat.publication p on p.id = d.publication_id
+    where d.publication_id = ${release.id} and d.code = ${code}`.execute(trx);
+  const capturedAt = rows[0]?.captured_at;
+  return typeof capturedAt === 'string' ? capturedAt : null;
+};
+
 export const describe = async (
   trx: Trx,
   release: Release,
   input: Input
 ): Promise<Responses['describe']> => {
   const loaded = await loadDataset(trx, release, input);
-  if (loaded.answer !== null) return loaded.answer;
+  const code = loaded.answer !== null ? loaded.answer.code : loaded.dataset.code;
+  const catalogueCapturedAt = await catalogueCapturedAtOf(trx, release, code);
+  if (loaded.answer !== null) return { ...loaded.answer, catalogueCapturedAt };
   const { dataset, family, metadata, product } = loaded;
   const { rows: axes } = await sql<{ axis: string; count: number; sample: string[] }>`
     select a.axis, jsonb_array_length(p.members -> a.axis) as count,
@@ -147,6 +170,7 @@ export const describe = async (
       missing: product.missing_count,
       flaggedMissing: product.flagged_missing_count,
     },
+    catalogueCapturedAt,
   };
 };
 

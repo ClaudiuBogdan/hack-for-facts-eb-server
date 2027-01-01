@@ -129,6 +129,11 @@ export interface DescribeLoaded extends LoadedDataset {
   };
 }
 
+/** When the release's catalogue file listing this dataset was captured. Null means not recorded. */
+export interface CatalogueCapture {
+  readonly catalogueCapturedAt?: string | null;
+}
+
 export interface MembersLoaded extends LoadedDataset {
   readonly axis: string;
   readonly total: number;
@@ -206,7 +211,7 @@ export interface ExplorerResponse {
 
 export interface Responses {
   readonly search: SearchResponse;
-  readonly describe: DescribeLoaded | NotLoadedResponse;
+  readonly describe: (DescribeLoaded | NotLoadedResponse) & CatalogueCapture;
   readonly members: MembersLoaded | NotLoadedResponse;
   readonly series: SeriesLoaded | NotLoadedResponse;
   readonly compare: CompareLoaded | NotLoadedResponse;
