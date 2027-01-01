@@ -7,15 +7,16 @@
  */
 import { sql, type Kysely } from 'kysely';
 
-import { createRateLimiter, type ProdDatabase } from '@/modules/shared/index.js';
+import type { ProdDatabase } from '@/modules/shared/index.js';
 
 /** The canonical (upper case) code, as `Code` in `requests.ts` accepts it. */
 const CODE = /^[A-Z0-9_$-]{1,64}$/u;
 
 /** One hint per code in this time, also when the hint failed. */
 const REPEAT_MS = 15_000;
-/** All codes of this process together. */
-const BURST = { maxTokens: 20, windowMs: 60_000 } as const;
+// Bound the number of distinct extraction hints retained during one cooldown.
+// Caller quotas are already applied at the transport, before this worker signal.
+const MAX_RECENT_CODES = 5;
 /** Connections of the shared pool that hints may hold or wait for. Past it a hint is dropped. */
 const MAX_IN_FLIGHT = 2;
 const STATEMENT_TIMEOUT_MS = 250;
@@ -26,7 +27,6 @@ const DEADLINE_MS = 500;
 export type DemandSignal = (code: string) => Promise<void>;
 
 export const makeDemandSignal = (db: Kysely<ProdDatabase>): DemandSignal => {
-  const limiter = createRateLimiter(BURST);
   /** When each code was last tried, by a clock that never jumps. */
   const tried = new Map<string, number>();
   const inFlight = new Map<string, Promise<void>>();
@@ -64,7 +64,7 @@ export const makeDemandSignal = (db: Kysely<ProdDatabase>): DemandSignal => {
     const now = performance.now();
     for (const [key, at] of tried) if (now - at >= REPEAT_MS) tried.delete(key);
     if (tried.has(code) || inFlight.size >= MAX_IN_FLIGHT) return;
-    if (!limiter.consume('process').allowed) return;
+    if (tried.size >= MAX_RECENT_CODES) return;
 
     tried.set(code, now);
     const sending = send(code);
