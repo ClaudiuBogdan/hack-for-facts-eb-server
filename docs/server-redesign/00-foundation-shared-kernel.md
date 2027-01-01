@@ -872,16 +872,17 @@ masked on every surface** — GraphQL, REST, MCP and search hits.
   person's, practices among them. A code of it is masked whatever the registry
   records, also when the registry does not have it. Either the rule or the list
   is enough. Nothing else decides it: no reading of the name itself.
-- **The mask** (`maskPersonName`): per word, the first two letters and the last,
-  one `*` for each letter between; a word of three letters shows its first and
-  last (`QAB` is served `Q*B`); a shorter word and a legal-form word (`PFA`,
-  `INTREPRINDERE INDIVIDUALA`, `SRL`, …) are kept whole, and so is a word that
-  says what a practice is (`CABINET MEDICAL`, `BIROU NOTARIAL`, …); one of these
-  that can be a surname (`NOTAR`, `AVOCAT`, …) only beside another. Every digit
-  is removed first: `AB12CD` is served `AB*D`. When no word of more than three
-  letters is masked by that, or nothing is left, no name is served, and the code
-  stands in where one is required. Procurement's views have a mask of their own in the
-  database (`procurement_v3.mask_person_name`).
+- **The mask** (`maskPersonName`): every word shows its first letter and three
+  stars, whatever its length: `QAB TESTESCU` is served `Q*** T***`. Whole stay a
+  legal-form word (`PFA`, `INTREPRINDERE INDIVIDUALA`, `SRL`, …), a word that
+  says what a practice is (`CABINET MEDICAL`, `BIROU NOTARIAL`, …; one of these
+  that can be a surname, `NOTAR`, `AVOCAT`, …, only beside another), and `DE`,
+  `SI`, `DR`. Every digit is removed first. When no word is hidden by that, no name
+  is served, and the code stands in where one is required. Masking a masked name
+  changes nothing. Two people can have the same masked name: tell them apart by
+  the code, never by the name. Procurement's views have the same mask in the
+  database (`procurement_v3.mask_person_name`); both are tested with one list
+  (`tests/fixtures/person-name-mask/cases.json`).
 - **The read** (`NaturalPersonFormRepo.naturalPersonCodes`): the forms of the
   codes of one answer, in one statement, by code: the one row of
   `companies_v2.onrc_current_publication`, then

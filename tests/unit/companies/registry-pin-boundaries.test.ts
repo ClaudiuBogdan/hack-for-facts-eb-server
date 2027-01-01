@@ -920,7 +920,7 @@ describe('the two-edition diff never compares incomplete value sets', () => {
         ])
       ).toMatchObject({
         status: 'changed',
-        changes: [{ field: 'legalName', from: 'QZ**X PFA', to: 'QZ**X PFA' }],
+        changes: [{ field: 'legalName', from: 'Q*** PFA', to: 'Q*** PFA' }],
       });
     });
 
@@ -951,7 +951,7 @@ describe('the two-edition diff never compares incomplete value sets', () => {
         ])
       ).toMatchObject({
         status: 'changed',
-        changes: [{ field: 'legalName', from: CUI, to: 'QZ**X PFA' }],
+        changes: [{ field: 'legalName', from: CUI, to: 'Q*** PFA' }],
       });
     });
   });

@@ -118,7 +118,7 @@ describe('maskedDaReleaseRepo', () => {
     const detail = value(await repo.snapshot((reader) => reader.purchaseById(ROW.purchaseId)));
     const totals = value(await repo.snapshot((reader) => reader.totals(TOTALS)));
     const buyer = maskPersonName(PERSON_BUYER.name);
-    expect(buyer).toBe('PO****U IO**A II');
+    expect(buyer).toBe('P*** I*** II');
     expect(list.rows[0]?.buyer?.name).toBe(buyer);
     expect(detail?.buyer?.name).toBe(buyer);
     expect(totals.groups[0]?.party?.name).toBe(buyer);

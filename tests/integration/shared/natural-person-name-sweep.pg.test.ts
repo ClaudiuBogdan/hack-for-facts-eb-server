@@ -104,98 +104,102 @@ const PERSON_LATER_NUMBER = 'J40/9/2020';
 /** The two registration numbers of the code with two forms, one per form. */
 const TWO_FORMS_NUMBERS = ['F40/11/2020', 'J40/12/2020'] as const;
 
-/** One spelling per stored place; every first word is found nowhere else. */
+/**
+ * One spelling per stored place: every first word is found nowhere else, and among names of one form
+ * it has a first letter of its own, so that the served name says which place it comes from.
+ */
 const STORED = {
-  registry: 'XREGISTRU QVALERIAN PFA',
-  organization: 'XORGANIZ QVALERIAN PFA',
-  folded: 'xfolded qvalerian pfa',
-  sourceName: 'Xsursa Qvalerian',
-  registration: 'XLEGALNAME QVALERIAN PFA',
-  observed: 'XOBSERVED QVALERIAN PFA',
-  fiscal: 'XFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
-  asPayee: 'XPAYEE QVALERIAN',
-  asPayer: 'XPAYER QVALERIAN',
-  earlier: 'XEARLIER QVALERIAN PFA',
-  directory: 'XDIRECT QVALERIAN II',
-  directoryFolded: 'xdirect qvalerian ii',
+  registry: 'AXREGISTRU QVALERIAN PFA',
+  organization: 'BXORGANIZ QVALERIAN PFA',
+  folded: 'axfolded qvalerian pfa',
+  sourceName: 'Axsursa Qvalerian',
+  registration: 'CXLEGALNAME QVALERIAN PFA',
+  observed: 'DXOBSERVED QVALERIAN PFA',
+  fiscal: 'AXFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
+  asPayee: 'BXPAYEE QVALERIAN',
+  asPayer: 'CXPAYER QVALERIAN',
+  earlier: 'EXEARLIER QVALERIAN PFA',
+  directory: 'AXDIRECT QVALERIAN II',
+  directoryFolded: 'axdirect qvalerian ii',
   // The sole trader of the sealed edition: an organization row as an edition adds one.
-  sealedOrganization: 'XAPPENDED QVALERIAN PFA',
-  sealedShown: 'XAPPSHOWN QVALERIAN PFA',
-  sealedFolded: 'xappfold qvalerian pfa',
-  sealedSourceName: 'Xappsursa Qvalerian',
-  sealedFiscal: 'XAPPFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
-  sealedAsPayee: 'XAPPPAYEE QVALERIAN',
-  sealedAsPayer: 'XAPPPAYER QVALERIAN',
-  sealedRegistry: 'XSEALED QVALERIAN PFA',
+  sealedOrganization: 'FXAPPENDED QVALERIAN PFA',
+  sealedShown: 'GXAPPSHOWN QVALERIAN PFA',
+  sealedFolded: 'bxappfold qvalerian pfa',
+  sealedSourceName: 'Dxappsursa Qvalerian',
+  sealedFiscal: 'BXAPPFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
+  sealedAsPayee: 'EXAPPPAYEE QVALERIAN',
+  sealedAsPayer: 'FXAPPPAYER QVALERIAN',
+  sealedRegistry: 'HXSEALED QVALERIAN PFA',
   // The code the two editions read differently.
-  laterOrganization: 'XTURNED QVALERIAN SRL',
-  laterFolded: 'xturnfold qvalerian srl',
-  laterRegistry: 'XTURNREG QVALERIAN SRL',
-  laterSealedRegistry: 'XTURNSEAL QVALERIAN PFA',
-  laterObserved: 'XTURNOBS QVALERIAN SRL',
-  laterEarlier: 'XTURNOLD QVALERIAN SRL',
+  laterOrganization: 'AXTURNED QVALERIAN SRL',
+  laterFolded: 'axturnfold qvalerian srl',
+  laterRegistry: 'BXTURNREG QVALERIAN SRL',
+  laterSealedRegistry: 'JXTURNSEAL QVALERIAN PFA',
+  laterObserved: 'CXTURNOBS QVALERIAN SRL',
+  laterEarlier: 'DXTURNOLD QVALERIAN SRL',
   // The code recorded under two legal forms.
-  twoOrganization: 'XSEVERAL QVALERIAN PFA',
-  twoFolded: 'xsevfold qvalerian pfa',
-  twoRegistry: 'XSEVREG QVALERIAN',
-  twoObservedPerson: 'XSEVOBS QVALERIAN PFA',
-  twoObservedCompany: 'XSEVCOMP QVALERIAN SRL',
-  twoFiscal: 'XSEVFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
-  twoAsPayee: 'XSEVPAYEE QVALERIAN',
-  twoAsPayer: 'XSEVPAYER QVALERIAN',
-  twoEarlier: 'XSEVOLD QVALERIAN SRL',
+  twoOrganization: 'KXSEVERAL QVALERIAN PFA',
+  twoFolded: 'cxsevfold qvalerian pfa',
+  twoRegistry: 'GXSEVREG QVALERIAN',
+  twoObservedPerson: 'LXSEVOBS QVALERIAN PFA',
+  twoObservedCompany: 'EXSEVCOMP QVALERIAN SRL',
+  twoFiscal: 'CXSEVFISCAL QVALERIAN PERSOANA FIZICA AUTORIZATA',
+  twoAsPayee: 'HXSEVPAYEE QVALERIAN',
+  twoAsPayer: 'JXSEVPAYER QVALERIAN',
+  twoEarlier: 'FXSEVOLD QVALERIAN SRL',
   // The three codes that are masked for what their rows record, or do not.
-  closedOrganization: 'XCLOSED QVALERIAN SRL',
-  closedRegistry: 'XCLOREG QVALERIAN SRL',
-  closedObserved: 'XCLOOBS QVALERIAN SRL',
-  closedHidden: 'XCLOHID QVALERIAN PFA',
-  unknownOrganization: 'XUNKNOWN QVALERIAN',
-  unknownRegistry: 'XUNKREG QVALERIAN',
-  noneOrganization: 'XNOFORM QVALERIAN',
-  noneRegistry: 'XNOFREG QVALERIAN',
-  // The same short name everywhere: no surface shows it, the code stands in.
-  short: 'QAB XIW PFA',
-  practice: 'CABINET MEDICAL INDIVIDUAL XPRACTIC QVALERIAN',
-  practiceFolded: 'cabinet medical individual xpracfold qvalerian',
-  practiceAsPayer: 'CABINET MEDICAL INDIVIDUAL XPRACPAYER QVALERIAN',
+  closedOrganization: 'GXCLOSED QVALERIAN SRL',
+  closedRegistry: 'HXCLOREG QVALERIAN SRL',
+  closedObserved: 'JXCLOOBS QVALERIAN SRL',
+  closedHidden: 'MXCLOHID QVALERIAN PFA',
+  unknownOrganization: 'KXUNKNOWN QVALERIAN',
+  unknownRegistry: 'LXUNKREG QVALERIAN',
+  noneOrganization: 'MXNOFORM QVALERIAN',
+  noneRegistry: 'NXNOFREG QVALERIAN',
+  // The same short name everywhere.
+  short: 'ZAB XIW PFA',
+  practice: 'CABINET MEDICAL INDIVIDUAL AXPRACTIC QVALERIAN',
+  practiceFolded: 'cabinet medical individual axpracfold qvalerian',
+  practiceAsPayer: 'CABINET MEDICAL INDIVIDUAL BXPRACPAYER QVALERIAN',
 } as const;
 
-/** The same spellings as served: first two characters, one star per hidden one, the last. */
+/** The same spellings as served: the first letter of a word and three stars. */
 const SERVED = {
-  registry: 'XR******U QV******N PFA',
-  organization: 'XO*****Z QV******N PFA',
-  folded: 'xf****d qv******n pfa',
-  sourceName: 'Xs***a Qv******n',
-  registration: 'XL*******E QV******N PFA',
-  observed: 'XO******D QV******N PFA',
-  asPayee: 'XP***E QV******N',
-  asPayer: 'XP***R QV******N',
-  earlier: 'XE*****R QV******N PFA',
-  directory: 'XD****T QV******N II',
-  sealedOrganization: 'XA******D QV******N PFA',
-  sealedFolded: 'xa*****d qv******n pfa',
-  sealedSourceName: 'Xa******a Qv******n',
-  sealedAsPayee: 'XA******E QV******N',
-  sealedAsPayer: 'XA******R QV******N',
-  laterOrganization: 'XT****D QV******N SRL',
-  laterFolded: 'xt******d qv******n srl',
-  laterRegistry: 'XT*****G QV******N SRL',
-  laterObserved: 'XT*****S QV******N SRL',
-  laterEarlier: 'XT*****D QV******N SRL',
-  twoOrganization: 'XS*****L QV******N PFA',
-  twoFolded: 'xs*****d qv******n pfa',
-  twoRegistry: 'XS****G QV******N',
-  twoObservedPerson: 'XS****S QV******N PFA',
-  twoObservedCompany: 'XS*****P QV******N SRL',
-  closedOrganization: 'XC****D QV******N SRL',
-  closedRegistry: 'XC****G QV******N SRL',
-  closedObserved: 'XC****S QV******N SRL',
-  unknownOrganization: 'XU*****N QV******N',
-  unknownRegistry: 'XU****G QV******N',
-  noneOrganization: 'XN****M QV******N',
-  noneRegistry: 'XN****G QV******N',
-  practice: 'CABINET MEDICAL INDIVIDUAL XP*****C QV******N',
-  practiceFolded: 'cabinet medical individual xp******d qv******n',
+  registry: 'A*** Q*** PFA',
+  organization: 'B*** Q*** PFA',
+  folded: 'a*** q*** pfa',
+  sourceName: 'A*** Q***',
+  registration: 'C*** Q*** PFA',
+  observed: 'D*** Q*** PFA',
+  asPayee: 'B*** Q***',
+  asPayer: 'C*** Q***',
+  earlier: 'E*** Q*** PFA',
+  directory: 'A*** Q*** II',
+  sealedOrganization: 'F*** Q*** PFA',
+  sealedFolded: 'b*** q*** pfa',
+  sealedSourceName: 'D*** Q***',
+  sealedAsPayee: 'E*** Q***',
+  sealedAsPayer: 'F*** Q***',
+  laterOrganization: 'A*** Q*** SRL',
+  laterFolded: 'a*** q*** srl',
+  laterRegistry: 'B*** Q*** SRL',
+  laterObserved: 'C*** Q*** SRL',
+  laterEarlier: 'D*** Q*** SRL',
+  twoOrganization: 'K*** Q*** PFA',
+  twoFolded: 'c*** q*** pfa',
+  twoRegistry: 'G*** Q***',
+  twoObservedPerson: 'L*** Q*** PFA',
+  twoObservedCompany: 'E*** Q*** SRL',
+  closedOrganization: 'G*** Q*** SRL',
+  closedRegistry: 'H*** Q*** SRL',
+  closedObserved: 'J*** Q*** SRL',
+  unknownOrganization: 'K*** Q***',
+  unknownRegistry: 'L*** Q***',
+  noneOrganization: 'M*** Q***',
+  noneRegistry: 'N*** Q***',
+  practice: 'CABINET MEDICAL INDIVIDUAL A*** Q***',
+  practiceFolded: 'cabinet medical individual a*** q***',
+  short: 'Z*** X*** PFA',
 } as const;
 
 const CONTROL_NAME = 'ALFA CONTROL TEST SRL';
@@ -255,7 +259,7 @@ const INVENTED_WORDS = [
   'xunkreg',
   'xnoform',
   'xnofreg',
-  'qab xiw',
+  'zab xiw',
   'qvalerian',
 ] as const;
 
@@ -865,7 +869,7 @@ const fieldsReadByCode = (types: ReadonlyMap<string, SchemaType>, root: string):
 
 /** The word both sole traders' names share, and how it is served. */
 const FAMILY_WORD = 'qvalerian';
-const FAMILY_WORD_SERVED = 'qv******n';
+const FAMILY_WORD_SERVED = 'q***';
 /** The arguments and inputs through which a caller types a name. */
 const NAME_INPUTS: readonly string[] = ['q', 'query', 'search', 'name', 'text', 'term'];
 /** At most this many calls for one field or tool (its dimensions times its name inputs). */
@@ -1318,11 +1322,11 @@ const CASES: readonly SweepCase[] = [
     shows: [SERVED.practice],
   },
 
-  // ── a name with only short words: the code stands in ───────────────────────
+  // ── a name with only short words: masked like any other ────────────────────
   {
     id: 'graphql company: everything of a sole trader with a short name',
     call: () => graphql(`{ company(cui: "${SHORT_NAME}") { ${everythingOf('Company')} } }`),
-    shows: [`"cui":"${SHORT_NAME}"`, `"name":"${SHORT_NAME}"`, '"registeredName":null'],
+    shows: [`"cui":"${SHORT_NAME}"`, `"name":"${SERVED.short}"`],
   },
   {
     id: 'graphql entity: the organization and the companies card of a sole trader with a short name',
@@ -1331,33 +1335,33 @@ const CASES: readonly SweepCase[] = [
         `{ entity(cui: "${SHORT_NAME}") { cui organization { cui name normalizedName } company { cui name } } }`
       ),
     shows: [
-      `"organization":{"cui":"${SHORT_NAME}","name":"${SHORT_NAME}","normalizedName":null}`,
-      `"company":{"cui":"${SHORT_NAME}","name":"${SHORT_NAME}"}`,
+      `"organization":{"cui":"${SHORT_NAME}","name":"${SERVED.short}"`,
+      `"company":{"cui":"${SHORT_NAME}","name":"${SERVED.short}"}`,
     ],
   },
   {
     id: 'graphql companyResolve: a sole trader with a short name, by that name',
     call: () =>
       graphql(
-        `{ companyResolve(dim: NAME, q: "qab xiw") { ${everythingOf('CompanyResolveHit')} } }`
+        `{ companyResolve(dim: NAME, q: "zab xiw") { ${everythingOf('CompanyResolveHit')} } }`
       ),
-    shows: [`"cui":"${SHORT_NAME}"`, `"label":"${SHORT_NAME}"`],
-    typed: ['qab xiw'],
+    shows: [`"cui":"${SHORT_NAME}"`, `"label":"${SERVED.short}"`],
+    typed: ['zab xiw'],
   },
   {
     id: 'graphql companies: the directory with a sole trader with a short name and a limited company',
     call: () => graphql(`{ companies(first: 20) { ${everythingOf('CompanyConnection')} } }`),
-    shows: [`"name":"${SHORT_NAME}"`, CONTROL_NAME],
+    shows: [`"name":"${SERVED.short}"`, CONTROL_NAME],
   },
   {
     id: 'mcp get_company_snapshot: a sole trader with a short name',
     call: () => tool('get_company_snapshot', { cui: SHORT_NAME }),
-    shows: [SHORT_NAME],
+    shows: [SHORT_NAME, SERVED.short],
   },
   {
     id: 'mcp get_entity_snapshot: a sole trader with a short name',
     call: () => tool('get_entity_snapshot', { cui: SHORT_NAME }),
-    shows: [SHORT_NAME],
+    shows: [SHORT_NAME, SERVED.short],
   },
 
   // ── companies: the registry name and the observed names ────────────────────

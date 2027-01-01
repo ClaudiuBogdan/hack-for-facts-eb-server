@@ -111,10 +111,10 @@ describe('contract-award winners', () => {
       toCaWinner(
         winner({
           supplierDisclosed: false,
-          naming: { kind: 'person_masked', name: 'Io** Po****', source: 'view' },
+          naming: { kind: 'person_masked', name: 'I*** P***', source: 'view' },
         })
       )
-    ).toMatchObject({ displayKind: 'person_masked', name: 'Io** Po****', fiscalCode: '14399840' });
+    ).toMatchObject({ displayKind: 'person_masked', name: 'I*** P***', fiscalCode: '14399840' });
   });
 
   it('withholds a code the names view hides, has no row for, or was not read through', () => {
@@ -168,10 +168,10 @@ describe('contract-award buyers', () => {
     ).toMatchObject({ displayKind: 'authority', name: 'PRIMARIA X', nameSource: 'registry' });
     expect(
       toCaBuyer(
-        { ...NO_NAME, person: true, maskedName: 'Po****u', registryName: 'POPESCU PFA' },
+        { ...NO_NAME, person: true, maskedName: 'P***', registryName: 'POPESCU PFA' },
         PLACE
       )
-    ).toMatchObject({ displayKind: 'person_masked', name: 'Po****u', nameSource: null });
+    ).toMatchObject({ displayKind: 'person_masked', name: 'P***', nameSource: null });
     expect(
       toCaBuyer({ ...NO_NAME, person: null, maskedName: 'x', registryName: 'POPESCU' }, PLACE)
     ).toMatchObject({ displayKind: 'unknown', name: null, nameSource: null });
@@ -201,8 +201,8 @@ describe('contract-award buyers', () => {
   it('never takes the portal’s name for a person, an unknown buyer or a name with a long number', () => {
     const portalName = 'ASOCIATIA DE DEZVOLTARE X';
     expect(
-      toCaBuyer({ ...NO_NAME, person: true, maskedName: 'Po****u', portalName }, PLACE)
-    ).toMatchObject({ displayKind: 'person_masked', name: 'Po****u', nameSource: null });
+      toCaBuyer({ ...NO_NAME, person: true, maskedName: 'P***', portalName }, PLACE)
+    ).toMatchObject({ displayKind: 'person_masked', name: 'P***', nameSource: null });
     expect(toCaBuyer({ ...NO_NAME, person: null, portalName }, PLACE)).toMatchObject({
       displayKind: 'unknown',
       name: null,
@@ -215,7 +215,7 @@ describe('contract-award buyers', () => {
 
   it('decides a record’s buyer by the row’s own person flag', () => {
     const record = toCaRecord(
-      row({ buyerPerson: true, buyerNameMasked: 'Po****u' }),
+      row({ buyerPerson: true, buyerNameMasked: 'P***' }),
       {
         code: '4267117',
         person: false,
@@ -225,7 +225,7 @@ describe('contract-award buyers', () => {
       },
       [winner({})]
     )._unsafeUnwrap();
-    expect(record.buyer).toMatchObject({ displayKind: 'person_masked', name: 'Po****u' });
+    expect(record.buyer).toMatchObject({ displayKind: 'person_masked', name: 'P***' });
   });
 });
 

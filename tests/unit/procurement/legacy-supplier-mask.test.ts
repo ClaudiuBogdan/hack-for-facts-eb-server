@@ -94,7 +94,7 @@ const PROCEDURE_ROW = {
 const ROWS = new Map([
   ['1', contractRow('1', '14399840', ORDINARY_NAME)],
   // A person's code: production serves the masked name (this is what the mask would answer).
-  ['2', contractRow('2', SYNTHETIC_CNP, 'PO*****U ION')],
+  ['2', contractRow('2', SYNTHETIC_CNP, 'P*** I***')],
   ['3', contractRow('3', null, CODED_NAME)],
 ]);
 
