@@ -745,10 +745,18 @@ export const registerRedesignSurface = async (
   }
 
   if (enabledModules.includes('eurostat') && deps.eurostatEnabled === true) {
+    // Phoenix declares the site as its sole browser origin. Never build public
+    // links from request headers or guess between multiple allowed origins.
+    const eurostatClient =
+      deps.clientBaseUrl ??
+      (deps.corsAllowedOrigins?.length === 1 &&
+      deps.corsAllowedOrigins[0] === 'https://dev.transparenta.eu'
+        ? 'https://dev.transparenta.eu'
+        : undefined);
     const eurostat = makeEurostatModule({
       db: kernel.db,
       logger: app.log,
-      ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
+      ...(eurostatClient !== undefined && { clientBaseUrl: eurostatClient }),
     });
     moduleSlices.push(eurostat.graphqlSlice);
     moduleResolvers.push(eurostat.graphqlResolvers);
