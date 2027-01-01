@@ -1,7 +1,7 @@
 /** What every read starts from: one published release, and one dataset in it. */
 import { sql, type Transaction } from 'kysely';
 
-import { readCached, type RefreshHint } from './cache.js';
+import { ISO, readCached, type RefreshHint } from './cache.js';
 
 import type {
   CatalogueOnlyCode,
@@ -38,7 +38,6 @@ export interface Release {
 
 /** The form of a release id and of a snapshot id. */
 const SHA256 = /^[0-9a-f]{64}$/u;
-const ISO = sql.lit('YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 const publishedAt = sql`to_char(p.published_at at time zone 'UTC', ${ISO}) as "publishedAt"`;
 
 // A staged rollout can have the original catalogue without the new table or grant.
@@ -180,7 +179,7 @@ export interface ProductRow {
    */
   readonly snapshot?: string;
   readonly source_updated?: string;
-  readonly verified_at?: Date;
+  readonly verified_at?: string;
 }
 
 const productColumns = sql`p.axes, p.periods, p.source_url as file_url, p.digest,
@@ -289,7 +288,7 @@ export const loadDataset = async (
         fileUrl: product.file_url,
         digest: product.digest,
         capturedAt: product.captured_at,
-        publishedAt: product.verified_at?.toISOString() ?? release.publishedAt,
+        publishedAt: product.verified_at ?? release.publishedAt,
       },
     },
     family: row.family,

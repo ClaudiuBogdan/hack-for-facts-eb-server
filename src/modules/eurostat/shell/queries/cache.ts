@@ -8,6 +8,9 @@ import { sql, type RawBuilder, type Transaction } from 'kysely';
 import type { CacheStatus } from '../../core/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
+// The application pool reads timestamps as strings. Format UTC in SQL for every driver.
+export const ISO = sql.lit('YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+
 /** Asks the loader for a dataset that is not cached, or whose last check is too old. */
 export interface RefreshHint {
   readonly publication: string;
@@ -34,7 +37,7 @@ export interface CacheRead<Row> {
 
 interface StateRow {
   readonly status: string | null;
-  readonly checked_at: Date | null;
+  readonly checked_at: string | null;
   readonly stale: boolean;
   readonly snapshot: string | null;
   readonly reason: RefreshHint['reason'] | null;
@@ -63,7 +66,8 @@ const readState = async (
   { publication, code }: CacheRequest
 ): Promise<StateRow | undefined> => {
   const { rows } = await sql<StateRow>`
-    select s.snapshot,s.status,s.checked_at,
+    select s.snapshot,s.status,
+            to_char(s.checked_at at time zone 'UTC', ${ISO}) as checked_at,
             coalesce(s.checked_at <= now() - interval '24 hours',true) as stale,
            case
              when exists (select 1 from eurostat.product existing where existing.code=d.code) then null
@@ -112,7 +116,8 @@ export const readCached = async <Row>(
     return { product: undefined, refresh, status };
   }
   const { rows } = await sql<Row & { readonly snapshot: string }>`
-    select ${columns}, p.snapshot,p.source_updated,p.verified_at
+    select ${columns}, p.snapshot,p.source_updated,
+           to_char(p.verified_at at time zone 'UTC', ${ISO}) as verified_at
     from eurostat.cached_product p
     where p.publication_id = ${publication} and p.code = ${code} and p.snapshot = ${snapshot}
       and p.privacy_class = 'public'`.execute(trx);
@@ -124,6 +129,6 @@ export const readCached = async <Row>(
     product,
     refresh,
     status: pinned ? 'pinned' : state.stale ? 'stale' : 'fresh',
-    checkedAt: pinned ? null : (state.checked_at?.toISOString() ?? null),
+    checkedAt: pinned ? null : state.checked_at,
   };
 };
