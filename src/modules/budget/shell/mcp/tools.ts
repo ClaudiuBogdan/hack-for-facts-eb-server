@@ -1088,10 +1088,14 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       });
       if (res.isErr()) return mcpToolError('timeseries', res.error);
       // A single endpoint reads at most one year's series. Never substitute the next observed point.
-      const items =
+      const selected =
         period === undefined
           ? res.value
           : res.value.filter((point) => point.periodLabel === period);
+      // The internal proof only gates arithmetic. Published points keep their existing shape.
+      const items = !explain
+        ? selected
+        : selected.map(({ monthlyReconciled: _proof, ...point }) => point);
       const first = items[0];
       const last = items[items.length - 1];
       const query = {
@@ -1126,8 +1130,11 @@ export const makeBudgetMcpTools = (deps: BudgetMcpDeps): readonly KernelMcpTool[
       else if (period !== undefined) summary += ` for ${period}`;
       if (last !== undefined && last !== first) summary += ` … ${last.periodLabel}=${last.amount}`;
       const change =
-        explain && from != null && to != null ? populationChange(items, from, to) : undefined;
-      if (change !== undefined && 'periodEvidence' in change) {
+        explain && from != null && to != null ? populationChange(selected, from, to) : undefined;
+      if (change !== undefined && 'reportedArithmetic' in change) {
+        summary +=
+          '. Conditional arithmetic for reported totals only. Monthly expenses sum to both annual figures. Reporting cutoffs, comparable coverage and causes are unverified';
+      } else if (change !== undefined && 'periodEvidence' in change) {
         summary +=
           '. Population breakdown unavailable. ' +
           (change.periodEvidence === 'source_month_unverified'

@@ -19,6 +19,12 @@ const annual = (point: BudgetSeriesPoint) =>
   point.period.month === null &&
   point.period.quarter === null &&
   point.periodLabel === String(point.period.year);
+// Consistent reported numbers only. The source periods remain unverified.
+const reconciled = (point: BudgetSeriesPoint) =>
+  point.monthlyReconciled === true &&
+  point.annualEvidence?.status === 'unknown' &&
+  point.annualEvidence.reason === 'no_matching_periods';
+const missing = (reason: string) => ({ components: null, reason });
 
 /** Symmetric midpoint identity for the two reported amounts. Use the exact
  * inputs. A carried population is not another observation for this purpose. */
@@ -27,7 +33,6 @@ export function populationChange(points: readonly BudgetSeriesPoint[], from: num
   const last = points.filter((p) => p.period.year === to);
   const a = first[0],
     b = last[0];
-  const missing = (reason: string) => ({ components: null, reason });
   if (
     a === undefined ||
     b === undefined ||
@@ -40,7 +45,8 @@ export function populationChange(points: readonly BudgetSeriesPoint[], from: num
     return missing('missing_or_ambiguous_endpoint');
   const ma = sourceMonth(a.annualEvidence),
     mb = sourceMonth(b.annualEvidence);
-  if (ma === null || ma !== mb)
+  if (ma === null || ma !== mb) {
+    const reported = reportedArithmetic(a, b, from, to);
     return {
       ...missing('reporting_endpoints_not_aligned'),
       periodEvidence:
@@ -49,7 +55,30 @@ export function populationChange(points: readonly BudgetSeriesPoint[], from: num
           : ma === null || mb === null
             ? 'source_month_unverified'
             : 'different_months_between_years',
+      ...(reported !== undefined && { reportedArithmetic: reported }),
     };
+  }
+  return midpoint(a, b, from, to);
+}
+
+/** Kept apart from the strict result. Absent unless every check passes. */
+function reportedArithmetic(a: BudgetSeriesPoint, b: BudgetSeriesPoint, from: number, to: number) {
+  if (!reconciled(a) || !reconciled(b)) return undefined;
+  const split = midpoint(a, b, from, to);
+  if (split.components === null || split.provisionalPopulation) return undefined;
+  return {
+    method: split.method,
+    fromYear: from,
+    toYear: to,
+    expenseChangeRon: split.recordedExpenseChangeRon,
+    populationTermRon: split.components.populationRon,
+    perInhabitantTermRon: split.components.perInhabitantRon,
+    caution:
+      'Recorded totals and 1 January domicile counts. Monthly sums reconcile for both years. Complete years, comparable coverage and causes remain unverified. Rounding goes to the per-person term.',
+  };
+}
+
+function midpoint(a: BudgetSeriesPoint, b: BudgetSeriesPoint, from: number, to: number) {
   const p = a.appliedPopulation,
     q = b.appliedPopulation;
   if (
