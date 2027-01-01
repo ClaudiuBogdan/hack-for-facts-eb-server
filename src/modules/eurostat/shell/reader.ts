@@ -19,7 +19,7 @@ import {
 import { EurostatError, type EurostatRepository } from './repository.js';
 import { decodeRequest } from './requests.js';
 
-import type { CatalogueOnlyCode, Input, Operation } from '../core/types.js';
+import type { CatalogueOnlyCode, Input, Operation, Responses } from '../core/types.js';
 
 /** At most 4 of the shared pool's connections, however many fields one GraphQL request repeats. */
 const GATE = { maxConcurrent: 4, maxQueued: 16, queueWaitMs: 2000 } as const;
@@ -32,7 +32,7 @@ export const MCP_MAX_BYTES = 256 * 1024;
 
 export interface EurostatAnswer {
   readonly input: Input;
-  readonly value: object;
+  readonly value: Responses[Operation];
   /** `value` as JSON, already measured against the budget. */
   readonly text: string;
 }
@@ -83,7 +83,7 @@ export const makeEurostatReader = (deps: {
       if (ticket.isErr())
         return err(busyRetryLater('Eurostat reads are busy; retry shortly.', RETRY_SECONDS));
       try {
-        const value: object = await deps.repository.run(operation, decoded.value);
+        const value = await deps.repository.run(operation, decoded.value);
         const text = JSON.stringify(value);
         if (Buffer.byteLength(text) > maxBytes)
           return err(

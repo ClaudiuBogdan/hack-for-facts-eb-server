@@ -5,12 +5,12 @@
  */
 import { z } from 'zod';
 
-import { mcpToolError, type KernelMcpTool } from '@/modules/shared/index.js';
+import { invalidInput, mcpToolError, type KernelMcpTool } from '@/modules/shared/index.js';
 
 import { MCP_MAX_BYTES, type EurostatReader } from './reader.js';
 import { DEFAULT_LIMIT, MAX_LIMIT } from './requests.js';
 
-import type { Operation } from '../core/types.js';
+import type { Operation, Responses } from '../core/types.js';
 
 const publication = z
   .string()
@@ -41,7 +41,25 @@ const CELLS =
 const FIND_VALUES =
   'available=false means the release that was read has no values for the dataset. If fullPublication in the search answer is not null and differs from publication, search again with publication set to fullPublication (omit q to list the datasets with values first), then send that id to the other Eurostat tools. Otherwise read the values at sourceUrl.';
 
-export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcpTool[] => {
+const LINKS =
+  'datasetUrl opens this release on Transparenta.eu. sourceUrl opens Eurostat. Use metadata.unofficialRo for an unofficial Romanian translation when present.';
+
+/** Use the actual release, including a catalogue without observations. */
+function withDatasetLinks(value: Responses[Operation], base?: string): object {
+  if (base === undefined || base === '') return value;
+  const page = (code: string) =>
+    new URL(`/eurostat/${encodeURIComponent(code)}?publication=${value.publication}`, base).href;
+  if ('searchVersion' in value) {
+    return { ...value, items: value.items.map((hit) => ({ ...hit, datasetUrl: page(hit.code) })) };
+  }
+  if ('metadata' in value && 'code' in value) return { ...value, datasetUrl: page(value.code) };
+  return value;
+}
+
+export const makeEurostatMcpTools = (
+  reader: EurostatReader,
+  clientBaseUrl?: string
+): readonly KernelMcpTool[] => {
   const tool = (
     operation: Operation,
     summary: string,
@@ -54,7 +72,16 @@ export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcp
       const answer = await reader.read(operation, args, MCP_MAX_BYTES);
       if (answer.isErr()) return mcpToolError(kind, answer.error);
       const { input, value } = answer.value;
-      return { ok: true, kind, query: input, item: value, summary };
+      const item =
+        operation === 'search' || operation === 'describe'
+          ? withDatasetLinks(value, clientBaseUrl)
+          : value;
+      if (item !== value && Buffer.byteLength(JSON.stringify(item)) > MCP_MAX_BYTES)
+        return mcpToolError(
+          kind,
+          invalidInput('The answer is too large; lower the limit.', 'limit')
+        );
+      return { ok: true, kind, query: input, item, summary };
     },
   });
 
@@ -62,7 +89,7 @@ export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcp
     tool('search', `Datasets of one published Eurostat release. ${FIND_VALUES}`, {
       name: 'search_eurostat_datasets',
       title: 'Search Eurostat datasets',
-      description: `Finds Eurostat datasets (statistici europene) by code or title words in the published catalog. Reports whether the values are available here and links to the official page. The latest catalog can be newer than the latest release with values. ${FIND_VALUES} A null hasRomania or hasUnion means not known.`,
+      description: `Finds Eurostat datasets (statistici europene) by code or title words in the published catalog. Reports whether the values are available here and links to the official page. ${LINKS} The latest catalog can be newer than the latest release with values. ${FIND_VALUES} A null hasRomania or hasUnion means not known.`,
       inputShape: {
         searchVersion: z
           .string()
@@ -77,8 +104,7 @@ export const makeEurostatMcpTools = (reader: EurostatReader): readonly KernelMcp
     tool('describe', 'Structure and source of one Eurostat dataset in one published release.', {
       name: 'describe_eurostat_dataset',
       title: 'Describe a Eurostat dataset',
-      description:
-        'One Eurostat dataset: its axes, periods, series and missing-value counts, source link and whether its values are available here. Read it before asking for series. If available=false, search again with publication set to the fullPublication of search_eurostat_datasets.',
+      description: `${LINKS} One Eurostat dataset: its axes, periods, series and missing-value counts, source link and whether its values are available here. Read it before asking for series. If available=false, search again with publication set to the fullPublication of search_eurostat_datasets.`,
       inputShape: { code, publication },
     }),
     tool('members', 'Member codes of one axis. next is null on the last page.', {

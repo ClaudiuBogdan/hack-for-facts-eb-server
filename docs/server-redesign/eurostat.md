@@ -159,3 +159,9 @@ are complete.
 
 The all-sources fixture opts into Eurostat so schema and paging inventory
 checks can discover it. The standalone runtime still defaults to off.
+
+When the client URL is configured, MCP search hits and dataset descriptions
+also include `datasetUrl`. It opens the site's dataset page at the publication
+that answered the query, even when only catalogue metadata is available.
+`sourceUrl` still points to Eurostat. Use `metadata.unofficialRo` for Romanian
+labels and retain the original English title for attribution.

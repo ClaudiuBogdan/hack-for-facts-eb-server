@@ -745,7 +745,11 @@ export const registerRedesignSurface = async (
   }
 
   if (enabledModules.includes('eurostat') && deps.eurostatEnabled === true) {
-    const eurostat = makeEurostatModule({ db: kernel.db, logger: app.log });
+    const eurostat = makeEurostatModule({
+      db: kernel.db,
+      logger: app.log,
+      ...(deps.clientBaseUrl !== undefined && { clientBaseUrl: deps.clientBaseUrl }),
+    });
     moduleSlices.push(eurostat.graphqlSlice);
     moduleResolvers.push(eurostat.graphqlResolvers);
     moduleMcpTools.push(...eurostat.mcpTools);

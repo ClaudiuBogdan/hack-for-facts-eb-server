@@ -28,6 +28,7 @@ const RATE_LIMIT = { maxTokens: 240, windowMs: 60_000 } as const;
 
 export const makeEurostatModule = (deps: {
   readonly db: Kysely<ProdDatabase>;
+  readonly clientBaseUrl?: string;
   readonly logger?: Pick<Logger, 'error'>;
 }) => {
   const reader = makeEurostatReader({
@@ -39,7 +40,7 @@ export const makeEurostatModule = (deps: {
     restPlugin: makeEurostatRestPlugin({ reader, limiter }),
     graphqlSlice: { source: 'eurostat', typeDefs: eurostatTypeDefs } satisfies GraphqlSlice,
     graphqlResolvers: makeEurostatResolvers({ reader, limiter }),
-    mcpTools: makeEurostatMcpTools(reader),
+    mcpTools: makeEurostatMcpTools(reader, deps.clientBaseUrl),
   };
 };
 
