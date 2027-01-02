@@ -97,7 +97,7 @@ export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: st
  * not answer such a query with the key's acts as if it were exact (I-21).
  */
 export const parseExactCitation = (raw: string): LegalCitationKey | null => {
-  const text = normalize(raw).replace(/ ?[,;.:?!]+$/u, '');
+  const text = normalize(raw).replace(/ ?(?<![,;.:?!])[,;.:?!]+$/u, '');
   const m = /^([a-z]+) ?(\d{1,5}) ?\/ ?(\d{4})$/u.exec(text);
   if (m === null) return null;
   const [, typeWord, num, year] = m;
