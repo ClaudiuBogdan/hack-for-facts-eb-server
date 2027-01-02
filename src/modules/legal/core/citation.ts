@@ -59,11 +59,12 @@ const DIN_YEAR =
   /(\d) din (?:\d{1,2} (?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie) )?(\d{4})\b/u;
 
 /** "nr. 3.993/2020": the Gazette's dot in a number, which no stored number has. */
-const THOUSANDS = /(?<!\d\.?)(\d{1,2})\.(\d{3})(?= ?\/)/u;
+const THOUSANDS = /(?<!\d\.?)([1-9]\d?)\.(\d{3})(?= ?\/)/u;
 
 /**
  * One spelling per citation: folded, "nr." dropped with or without a space
- * before its dot, and a dotted type abbreviation ("O.U.G.", "H.G.", "L.") joined
+ * before its dot (behind a digit a comma stays: in "anul 2024 nr. 421/2023" the
+ * year is no part of the number), and a dotted type abbreviation ("O.U.G.", "H.G.", "L.") joined
  * into its word. Read letter by letter, "O.U.G. 57/2019" was an ordin (`o`). An
  * abbreviation that is no known type word ("H.G.R.") stays as written, so the
  * permissive reading keeps its first letter, as before. "227 din 2015" and
@@ -79,6 +80,7 @@ const normalize = (raw: string): string => {
       ? `${joined} ${text.slice(dotted.length)}`
       : text;
   const spaced = head
+    .replace(/(\d)\s*\bnr *\.?/gu, '$1, ')
     .replace(/\bnr *\.?/gu, ' ')
     .replace(/\s+/gu, ' ')
     .replace(DIN_YEAR, '$1/$2')
@@ -97,8 +99,11 @@ const normalize = (raw: string): string => {
 export const parseCitation = (raw: string): (LegalCitationKey & { issuerSlug: string }) | null => {
   const text = normalize(raw);
   // <typeword> ... <number>/<year>  e.g. "legea 227/2015", "oug 57 / 2019"
-  // and never the end of a longer number: "1234567/2020" is no 34567/2020
-  const m = /^([a-z]+)\b.*?(?<!\d[. ]{0,3})(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(text);
+  // and never the end of a longer number: "1234567/2020" is no 34567/2020, "1,234/2020" no 234/2020.
+  // A year before it ("anul 2024 421/2023") is no group of a number
+  const m = /^([a-z]+)\b.*?(?<!\d|(?<!\d)\d{1,3}(?:[. ]{1,3}|,))(\d{1,5})\s*\/\s*(\d{4})\b/u.exec(
+    text
+  );
   if (m === null) return null;
   const [, typeWord, num, year] = m;
   const actType = TYPE_ALIASES[typeWord ?? ''];

@@ -77,8 +77,26 @@ describe('parseCitation — identifier router', () => {
     'Legea 1. 234/2020',
     'Legea 1 . 234/2020',
     'Legea 1 234/2020',
+    'Legea 1,234/2020',
+    'Legea 12,345/2020',
+    'Legea 0.500/2020',
   ])('does not take the end of a longer number for the number: %s', (q) => {
     expect(parseCitation(q)).toBeNull();
+    expect(parseExactCitation(q)).toBeNull();
+  });
+
+  // "nr." separates: a year or an article before it is no part of the number
+  it.each([
+    ['Legea bugetului de stat pe anul 2024 nr. 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului pe 2024 nr 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pe anul 2024 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pe anul 2024  nr. 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pe anul 2024\u00a0nr. 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pentru anul 2024, nr. 421/2023', 'lege', '421', 2023],
+    ['Hotărârea Camerei Deputaților din 2019 nr. 46/2019', 'hotarare', '46', 2019],
+    ['Ordinul ministrului finanțelor art. 5 nr. 1/2020', 'ordin', '1', 2020],
+  ])('reads the number in a title that holds another number before it: %s', (q, type, no, year) => {
+    expect(parseCitation(q)).toMatchObject({ actType: type, actNumber: no, actYear: year });
     expect(parseExactCitation(q)).toBeNull();
   });
 
