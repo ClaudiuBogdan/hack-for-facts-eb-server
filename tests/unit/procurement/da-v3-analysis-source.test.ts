@@ -730,7 +730,7 @@ describe('one county with one category, in a period', () => {
 
   it.each(READS.slice(0, 2))('%s: reads the suppliers from the purchases', async (_label, read) => {
     const { data } = await run((s) => read(s, SCOPE), { rollups: ALL });
-    const rows = data.filter((text) => !text.includes('as undated_value'));
+    const rows = data.filter((text) => /as (?:supplier_count|cnt)\b/u.test(text));
     expect(rows.length).toBeGreaterThan(0);
     for (const text of rows) expect(text).toContain('"da_purchases"');
   });
@@ -754,6 +754,76 @@ describe('one county with one category, in a period', () => {
     expect(totals).toHaveLength(1);
     expect(totals[0]).toContain('"da_purchases"');
     expect(data.find((text) => text.includes('as supplier_count'))).toContain('"da_purchases"');
+  });
+
+  const KEYS = [
+    { source_name: 'elicitatie_api_pub', portal_party_id: 'b-1' },
+    { source_name: 'elicitatie_istoric_api_pub', portal_party_id: 'b-2' },
+  ];
+  const listed =
+    (sort: 'value_desc' | 'value_asc' | 'date_desc'): Read =>
+    (s, scope) =>
+      s.recordsFor(ROUTE, scope, GEN, { sort, offset: 0, limit: 25 });
+  /** The reads that list or group the purchases themselves. */
+  const rowsOf = (captured: readonly CapturedQuery[]) =>
+    captured.filter(
+      (query) => query.sql.includes('"da_purchases" p') && !query.sql.includes('as undated_value')
+    );
+  const isLookUp = (query: CapturedQuery) =>
+    query.sql.trimStart().startsWith('select pp.source_name, pp.portal_party_id');
+
+  it.each([...READS.slice(0, 2), ['the list, largest first', listed('value_desc')] as const])(
+    "%s: reads the purchases by the ids of the county's buyers, looked up first",
+    async (_label, read) => {
+      const { captured } = await run((s) => read(s, SCOPE), { rollups: ALL, buyerKeys: KEYS });
+      const lookUps = captured.filter(isLookUp);
+      expect(lookUps).toHaveLength(1);
+      expect(lookUps[0]?.sql).toContain('t.county_code = $');
+      const rows = rowsOf(captured);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const { sql, parameters } of rows) {
+        expect(captured.findIndex(isLookUp)).toBeLessThan(
+          captured.findIndex((query) => query.sql === sql)
+        );
+        expect(sql.match(/p\.source_name = \$\d+ and p\.buyer_party_id = any\(/gu)).toHaveLength(2);
+        for (const key of KEYS) {
+          expect(parameters).toContain(key.source_name);
+          expect(parameters).toContainEqual([key.portal_party_id]);
+        }
+        // The place is not read again, and no buyer is joined to find it.
+        expect(sql).not.toContain('"da_buyer_geography"');
+        expect(sql).not.toContain('left join "procurement_v3"."da_parties_public" b');
+      }
+    }
+  );
+
+  it('the list, largest first: picks the page before it looks a party up', async () => {
+    const { captured } = await run((s) => listed('value_desc')(s, SCOPE), {
+      rollups: ALL,
+      buyerKeys: KEYS,
+    });
+    for (const { sql } of rowsOf(captured))
+      expect(sql).toMatch(/limit \$\d+ offset \$\d+\) p\s+left join lateral/u);
+  });
+
+  it('matches nothing where the county has no buyer', async () => {
+    const { captured } = await run((s) => listed('value_desc')(s, SCOPE), { rollups: ALL });
+    for (const { sql } of rowsOf(captured)) expect(sql).toMatch(/ and false and /u);
+  });
+
+  it.each([
+    ['without a period', READS[0]?.[1], NO_PERIOD, ALL],
+    ['with a value bound', READS[0]?.[1], { ...SCOPE, valueMin: 1000 }, ALL],
+    ['with a region', READS[1]?.[1], { ...SCOPE, buyerRegion: 'Nord-Vest' }, ALL],
+    ['without the published places', READS[1]?.[1], SCOPE, TABLES],
+    ['from before the first served day', READS[0]?.[1], { ...SCOPE, from: '2017-12' }, ALL],
+    ['the list, smallest first', listed('value_asc'), SCOPE, ALL],
+    ['the list, newest first', listed('date_desc'), SCOPE, ALL],
+  ] as const)('%s: reads the place with the rows', async (_label, read, scope, rollups) => {
+    if (read === undefined) throw new Error('no read');
+    const { captured } = await run((s) => read(s, scope), { rollups, buyerKeys: KEYS });
+    expect(captured.filter(isLookUp)).toEqual([]);
+    for (const { sql } of rowsOf(captured)) expect(sql).toContain('t.county_code = $');
   });
 });
 

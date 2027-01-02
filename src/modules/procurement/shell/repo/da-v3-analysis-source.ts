@@ -202,6 +202,11 @@ interface Ctx {
    * ids instead of the party-id subquery.
    */
   readonly buyerKeys?: { readonly code: string; readonly keys: readonly PartyKey[] };
+  /**
+   * A county and its buyers' public party keys, read in this snapshot by `withCountyKeys`. A live
+   * scope of that county binds these ids and joins no buyer to find its place.
+   */
+  readonly countyKeys?: { readonly county: string; readonly keys: readonly PartyKey[] };
 }
 
 /** One public party row's key: what a party scope's subquery reads, as a row. */
@@ -822,10 +827,14 @@ const compile = (
   for (const [field, message] of REFUSED_SCOPE)
     if (scope[field] !== undefined) return err(invalidInput(message, field));
   const rollup = live ? null : chooseRollup(ctx, scope, dimension);
+  const countyIds =
+    rollup === null && ctx.countyKeys !== undefined && ctx.countyKeys.county === scope.buyerCounty
+      ? partyIdsCondition(ctx.countyKeys.keys, sql`p.buyer_party_id`)
+      : null;
   const geo =
     (dimension !== undefined && GEO_DIMENSIONS.has(dimension)) ||
     scope.buyerRegion !== undefined ||
-    scope.buyerCounty !== undefined ||
+    (scope.buyerCounty !== undefined && countyIds === null) ||
     scope.buyerSiruta !== undefined;
   // The parties the live aggregate reads: the buyer for its code or geography, the supplier
   // for its key. A records page (pointReads) probes both for each row it lists.
@@ -864,7 +873,8 @@ const compile = (
   if (scope.cpvCode !== undefined)
     conds.push(cpvPrefix(f, sql`left(${f.cpv}, 8) = ${scope.cpvCode}`, scope.cpvCode, pointReads));
   if (scope.buyerRegion !== undefined) conds.push(sql`${f.region} = ${scope.buyerRegion}`);
-  if (scope.buyerCounty !== undefined) conds.push(sql`${f.county} = ${scope.buyerCounty}`);
+  if (scope.buyerCounty !== undefined)
+    conds.push(countyIds ?? sql`${f.county} = ${scope.buyerCounty}`);
   if (scope.buyerSiruta !== undefined) {
     if (f.siruta === null) return err(databaseError('a buyerSiruta scope has no rollup'));
     // SIRUTA codes are digits; anything else can never match.
@@ -1061,6 +1071,26 @@ const withPairKeys = async (ctx: Ctx, scope: AnalysisScope, sort: string): Promi
     order by 1, 2, 3`.execute(ctx.trx);
   const of = (kind: string) => keys.rows.filter((key) => key.party_kind === kind);
   return { ...ctx, buyerKeys: { code, keys: of('buyer') }, supplierKeys: of('supplier') };
+};
+
+/**
+ * One county with one category (`isCountyCategory`) where the purchases themselves are read: binds
+ * the party ids of the county's buyers, read first, as `withBuyerKeys` does for one buyer. The
+ * places come from the published geography and the ids from the same view, with the same condition,
+ * in the same snapshot as the joins they stand for, so the rows are the same. The codes of the
+ * county are read first, so the view is asked for them alone (dev, 2 Jan: 18 to 56 ms for 662 to
+ * 2,267 ids, against 617 ms as a join). Call it before `hashSupplierJoin`, as `withBuyerKeys`.
+ */
+const withCountyKeys = async (ctx: Ctx, scope: AnalysisScope): Promise<Ctx> => {
+  const county = scope.buyerCounty;
+  if (county === undefined || !isCountyCategory(ctx, scope)) return ctx;
+  const keys = await sql<PartyKey>`
+    select pp.source_name, pp.portal_party_id from ${PARTIES} pp
+    where pp.party_kind = 'buyer' and pp.fiscal_code_status = 'valid'
+      and pp.fiscal_code_clean = any (array(
+        select t.authority_cui from ${daV3Table(BUYER_GEOGRAPHY)} t where t.county_code = ${county}))
+    order by 1, 2`.execute(ctx.trx);
+  return { ...ctx, countyKeys: { county, keys: keys.rows } };
 };
 
 const supplierRows = (
@@ -1862,7 +1892,7 @@ export const makeDaV3AnalysisSource = (
           const scopedKeys = await withSupplierKeys(snap, scope, dimension);
           const ctx =
             dimension === 'supplier'
-              ? await withBuyerKeys(scopedKeys, scope, dimension)
+              ? await withCountyKeys(await withBuyerKeys(scopedKeys, scope, dimension), scope)
               : scopedKeys;
           const compiled = compile(ctx, scope, dimension);
           if (compiled.isErr()) return err(compiled.error);
@@ -1957,10 +1987,9 @@ export const makeDaV3AnalysisSource = (
         STATEMENT_TIMEOUT_MS,
         gen.buildId,
         async (snap) => {
-          const ctx = await withBuyerKeys(
-            await withSupplierKeys(snap, scope, 'supplier'),
-            scope,
-            'supplier'
+          const ctx = await withCountyKeys(
+            await withBuyerKeys(await withSupplierKeys(snap, scope, 'supplier'), scope, 'supplier'),
+            scope
           );
           const compiled = compile(ctx, scope, 'supplier');
           if (compiled.isErr()) return err(compiled.error);
@@ -2056,7 +2085,9 @@ export const makeDaV3AnalysisSource = (
       STATEMENT_TIMEOUT_MS,
       gen.buildId,
       async (opened) => {
-        const ctx = await withPairKeys(opened, scope, page.sort);
+        const pair = await withPairKeys(opened, scope, page.sort);
+        // A county's buyers by their ids, largest first only: the order this was measured in.
+        const ctx = page.sort === 'value_desc' ? await withCountyKeys(pair, scope) : pair;
         // The page lists purchases (live rows, parties probed per row); its total is a count
         // (a rollup when one covers it, else the live rows joined plainly).
         const c = compile(ctx, scope, undefined, true, true);
@@ -2068,6 +2099,8 @@ export const makeDaV3AnalysisSource = (
           scope.buyerRegion !== undefined ||
           scope.buyerCounty !== undefined ||
           scope.buyerSiruta !== undefined;
+        // The page's own rows join the buyer's place, unless the county is bound by its buyers' ids.
+        const joinsPlace = geoScoped && ctx.countyKeys === undefined;
         const counting =
           geoScoped && !ctx.rollups.has(BUYER_GEOGRAPHY)
             ? compile(ctx, scope, undefined, true)
@@ -2086,8 +2119,8 @@ export const makeDaV3AnalysisSource = (
           ? sql`
                     when ${isUndisclosed} then 'undisclosed'`
           : sql``;
-        // Without a geography scope the filter reads only the purchase row (party scopes go by
-        // party ids), so the page is chosen from da_purchases alone and only its rows probe their
+        // Without a place to join the filter reads only the purchase row (party scopes go by party
+        // ids), so the page is chosen from da_purchases alone and only its rows probe their
         // parties: probing first would run a lateral probe per candidate row before the sort
         // (prod, 22 Nov: a supplier with 514k purchases timed out at 15 s).
         const columns = sql`p.purchase_id, p.source_name, p.buyer_party_id, p.supplier_party_id,
@@ -2123,7 +2156,7 @@ export const makeDaV3AnalysisSource = (
           offset: number,
           each: PartyRows | null
         ): Sql =>
-          geoScoped
+          joinsPlace
             ? sql`${from}
         where ${where} and ${extra}`
             : each !== null
@@ -2168,7 +2201,7 @@ export const makeDaV3AnalysisSource = (
                p.category_as_written as cpv_label
         ${rowsFrom(extra, order, limit, offset, each)}
         order by ${order}
-        ${geoScoped ? sql`limit ${limit} offset ${offset}` : sql``}`.execute(ctx.trx);
+        ${joinsPlace ? sql`limit ${limit} offset ${offset}` : sql``}`.execute(ctx.trx);
         // Every order runs in two phases, the same order as `key desc|asc nulls last,
         // purchase_id desc|asc`: the rows with a key by an order an index serves, then the rest
         // by id, the offset carried across. A single nulls-last (or expression) order sorts every
@@ -2195,7 +2228,7 @@ export const makeDaV3AnalysisSource = (
         if (first.length < page.limit) {
           // The keyed rows before this page: offset + what it read, unless it read none, then
           // counted, capped at the offset (all the carry needs): with no party join without a
-          // geography scope (party scopes resolve party ids through their own subquery on the
+          // place to join (party scopes resolve party ids through their own subquery on the
           // public view), else over the live rows joined plainly (the scope reads the buyer).
           let before = page.offset + first.length;
           if (first.length === 0 && page.offset > 0) {
@@ -2203,7 +2236,7 @@ export const makeDaV3AnalysisSource = (
             if (plain.isErr()) return err(plain.error);
             const n = await sql<{ n: string }>`
               select count(*)::text as n from (
-                select 1 ${geoScoped ? plain.value.facts.from : sql`from ${PURCHASES} p`}
+                select 1 ${joinsPlace ? plain.value.facts.from : sql`from ${PURCHASES} p`}
                 where ${plain.value.where} and ${plain.value.dated} and ${keyed}
                 limit ${page.offset}) as capped`.execute(ctx.trx);
             before = Number(n.rows[0]?.n ?? '0');
