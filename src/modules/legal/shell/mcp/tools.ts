@@ -673,7 +673,14 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           };
         }
         if (edition === undefined) return unavailable('unavailable');
-        const { text, generationToken } = reading.value;
+        const { text, generationToken, articleContext } = reading.value;
+        const context =
+          paragraph !== undefined && articleContext !== undefined
+            ? {
+                text: articleContext,
+                link: `${actLink(actId)}?doc=${quoted(documentId)}&nod=${quoted(path)}`,
+              }
+            : undefined;
         return {
           ok: true,
           kind: LEGAL_MCP_KINDS.node,
@@ -682,7 +689,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           items: [{ ...target, text }],
           meta: {
             textStatus: paragraph === undefined ? 'public_article' : 'public_paragraph',
-            ...(paragraph !== undefined && { article: { path, numberKey: entry.numberKey } }),
+            ...(paragraph !== undefined && {
+              article: { path, numberKey: entry.numberKey, ...context },
+            }),
             actId,
             edition,
             generationToken,
@@ -693,7 +702,9 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
             caveat +
             (paragraph === undefined
               ? 'Article as displayed in the selected edition.'
-              : 'Only the requested paragraph in this edition. Other provisions may qualify it.') +
+              : context === undefined
+                ? 'Only the requested paragraph in this edition. Other provisions may qualify it.'
+                : 'The requested paragraph is quoted separately. The complete article in this edition is included for context. Other provisions may qualify it.') +
             ' Display masks may apply. This establishes neither current force nor applicability.',
         };
       }

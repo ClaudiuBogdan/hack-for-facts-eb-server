@@ -8,7 +8,7 @@ import { makeV2OutlineReader } from './outline-v2.js';
 import { makeLegalRenderRepoV2, makeLegalRenderSourceV2, type V2ServedForm } from './render-v2.js';
 import { BOUND_COMPONENT_SOURCE_SQL, formReadableSql } from './v2-reads.js';
 import { legalGenerationToken } from '../../../core/generation-token.js';
-import { articleText } from '../../../core/v2/article.js';
+import { readArticle, type ArticleReading } from '../../../core/v2/article.js';
 import { parseDocumentRef, versionKindOf } from '../../../core/v2/forms.js';
 import { soleArticlePath, v2ProvisionKey } from '../../../core/v2/outline.js';
 import { makePassageActs } from '../../../core/v2/passage-acts.js';
@@ -18,11 +18,10 @@ import type { LegalBridgeGate } from './gate.js';
 import type { TldfEnvelope } from '../../../core/tldf/types.js';
 import type { LegalOutlineEntry } from '../../../core/types.js';
 
-interface BoundArticle {
+interface BoundArticle extends ArticleReading {
   readonly entry: LegalOutlineEntry;
   readonly paragraph?: LegalOutlineEntry;
   readonly actId: string;
-  readonly text: string;
   readonly generationToken: string;
   readonly edition: V2ServedForm;
 }
@@ -259,15 +258,15 @@ export const makeV2ArticleReader =
             body.accounting.emitted_chars + body.accounting.separator_chars !== anchor.chars
           )
             return ok(null);
-          const text = articleText(e, body, act, paragraph);
+          const reading = readArticle(e, body, act, paragraph);
           return ok(
-            text === null
+            reading === null
               ? location
               : {
                   entry: e,
                   ...(paragraph !== undefined && { paragraph }),
                   actId: anchor.act_id,
-                  text,
+                  ...reading,
                   generationToken: token,
                   edition,
                 }

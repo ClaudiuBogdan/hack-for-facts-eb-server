@@ -91,14 +91,19 @@ function checkedBlocks(blocks: readonly TldfBlock[], length: number): TldfBlock[
   return walk(blocks, 0, length) ? result : null;
 }
 
-/** One complete article in a public, validated v2 envelope. Internal hashes
- * are used only by the existing fold check and never leave the reader. */
-export function articleText(
+export interface ArticleReading {
+  readonly text: string;
+  readonly articleContext?: string;
+}
+
+/** One complete article or paragraph in a public, validated v2 envelope.
+ * The surrounding article is already checked for a paragraph request. */
+export function readArticle(
   entry: LegalOutlineEntry,
   body: TldfEnvelope,
   act: PassageAct,
   paragraph?: LegalOutlineEntry
-): string | null {
+): ArticleReading | null {
   const { charStart: a, charEnd: b } = entry;
   if (
     entry.nodeKind !== 'articol' ||
@@ -181,7 +186,7 @@ export function articleText(
     passageOf(words, 'article', { ...act, open: false }, false, original.value.slice(0, start)) ===
     'shown';
   if (!eligible(safe, a)) return null;
-  if (paragraph === undefined) return safe;
+  if (paragraph === undefined) return { text: safe };
 
   // A leaf paragraph needs two independent bindings: the parser's address
   // under this provision (reader) and the displayed direct child (here).
@@ -233,5 +238,25 @@ export function articleText(
     !eligible(excerpt, start)
   )
     return null;
-  return excerpt;
+  // Both readings cleared their own checks. Keep their combined wording
+  // within the existing limit, including the repeated target paragraph.
+  if (safe.length + excerpt.length > MAX_ARTICLE_LENGTH) return { text: excerpt };
+  // A mention elsewhere in the article can merit context. Skip common
+  // qualified citations like "art. 9 alin. (2)". This is only a selection
+  // heuristic, never a resolution of the reference or its legal effect.
+  const qualified = /\bart(?:\.|icolul(?:ui)?)\s*(?:\d+(?:\^\d+)?|[ivxlcdm]+)\s*,?\s*$/iu;
+  const mentioned = children.some((other) => {
+    if (other === child) return false;
+    const words = safe.slice(other.span[0] - a, other.span[1] - a);
+    for (const match of words.matchAll(/\balin\.\s*\((\d{1,3})\)/giu)) {
+      if (match[1] === paragraph.numberKey && !qualified.test(words.slice(0, match.index)))
+        return true;
+    }
+    return false;
+  });
+  return { text: excerpt, ...(mentioned && { articleContext: safe }) };
+}
+
+export function articleText(...args: Parameters<typeof readArticle>): string | null {
+  return readArticle(...args)?.text ?? null;
 }

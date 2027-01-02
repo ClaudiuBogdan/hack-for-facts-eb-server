@@ -4,7 +4,7 @@ import { ok } from 'neverthrow';
 import { describe, expect, it } from 'vitest';
 
 import { makeHiddenNames } from '@/common/privacy/hidden-names.js';
-import { articleText } from '@/modules/legal/core/v2/article.js';
+import { articleText, readArticle } from '@/modules/legal/core/v2/article.js';
 import { locateArticleNumber } from '@/modules/legal/core/v2/outline.js';
 import { makeLegalMcpTools, type LegalMcpDeps } from '@/modules/legal/shell/mcp/tools.js';
 import {
@@ -338,6 +338,57 @@ function divided(sibling = '(1) Se publică harta.', target = '(2) Se comunică 
 }
 
 describe('verified paragraph and numbered article locations', () => {
+  it('keeps the quote separate from a complete, independently readable article', () => {
+    const ref = divided('(1) Termenul de la alin. (2) nu se aplică anexelor.');
+    const words = readArticle(ref.entry, ref.body, open, ref.child);
+    expect(words).toEqual({
+      text: ref.target,
+      articleContext: articleText(ref.entry, ref.body, open),
+    });
+    expect(readArticle(ref.entry, ref.body, { ...open, open: false }, ref.child)).toBeNull();
+    expect(readArticle(ref.entry, ref.body, open)).not.toHaveProperty('articleContext');
+    const first = '(1) A se vedea art. 8 alin. (2) și alin. (2) din prezentul articol.';
+    const both = divided(first);
+    expect(readArticle(both.entry, both.body, open, both.child)?.articleContext).toContain(first);
+    for (const item of [
+      divided('(1) Pentru art. 8 alin. (2) se plătește o taxă.'),
+      divided('(1) Pentru art. 8, alin. (2) se plătește o taxă.'),
+      divided('(1) Potrivit art. II alin. (2), se aplică o taxă.'),
+      divided('(1) O referință inexistentă: subalin. (2).'),
+      divided('(1) Potrivit articolului 8^1 alin. (2), se aplică o taxă.'),
+      divided('(1) Sunt vizate și alin. (20) și alin. (12).'),
+      divided('(1) Trimitere la alin. (2). ' + 'x'.repeat(2050)),
+      divided(undefined, '(2) Pentru art. 9 alin. (2) se plătește separat.'),
+    ]) {
+      expect(readArticle(item.entry, item.body, open, item.child)).toEqual({ text: item.target });
+    }
+  });
+
+  it.each(['Alin. (2)', 'alin.\u00a0(2)', 'alin.(2)'])(
+    'recognizes a printed paragraph reference with variable spacing or case: %s',
+    (reference) => {
+      const ref = divided(`(1) ${reference} nu se aplică anexelor.`);
+      expect(readArticle(ref.entry, ref.body, open, ref.child)?.articleContext).toBe(
+        articleText(ref.entry, ref.body, open)
+      );
+    }
+  );
+
+  it('counts both copies of the requested text towards the reading limit', () => {
+    const prefix = '(1) A se vedea alin. (2). ';
+    const ref = divided(prefix + 'x');
+    const length = articleText(ref.entry, ref.body, open)!.length + ref.target.length;
+    for (const extra of [0, 1]) {
+      const item = divided(prefix + 'x'.repeat(2001 - length + extra));
+      const whole = articleText(item.entry, item.body, open)!;
+      expect(whole.length + item.target.length).toBe(2000 + extra);
+      expect(readArticle(item.entry, item.body, open, item.child)).toEqual({
+        text: item.target,
+        ...(extra === 0 && { articleContext: whole }),
+      });
+    }
+  });
+
   it('reads one bounded paragraph from a longer article without increasing the whole article allowance', () => {
     const long = divided('(1) ' + 'a'.repeat(5400));
     expect(articleText(long.entry, long.body, open)).toBeNull();
@@ -447,7 +498,10 @@ describe('verified paragraph and numbered article locations', () => {
           entry,
           actId: '7',
           text: target,
-          ...(number === '2' && { paragraph: child }),
+          ...(number === '2' && {
+            paragraph: child,
+            articleContext: `Articolul 4\n(1) Registrele demonstrative sunt exceptate de la alin. (2). CNP 1234567/2003.\n${target}`,
+          }),
           generationToken: 'gen1:f9711:3:unit-v1',
           edition: {
             documentId,
@@ -468,12 +522,19 @@ describe('verified paragraph and numbered article locations', () => {
     const masked = withTextMasked(tool, ACT_TEXTS);
     const protection = {
       hiddenNames: () =>
-        makeHiddenNames([{ name: 'comunică decizia', context: null, requestNo: '1' }]),
+        makeHiddenNames([
+          { name: 'comunică decizia', context: null, requestNo: '1' },
+          { name: 'Registrele demonstrative', context: null, requestNo: '2' },
+        ]),
     };
     const internal = withCnpMaskedOutput(masked, protection);
     const denied = withCnpMaskedOutput(masked, { gate: () => ({ kind: 'deny' }) });
-    for (const args of [locate, select, combined, position])
-      expect((await denied.handler(args)).ok).toBe(false);
+    for (const args of [locate, select, combined, position]) {
+      const refusal = await denied.handler(args);
+      expect(refusal.ok).toBe(false);
+      expect(refusal).not.toHaveProperty('meta.article');
+      expect(JSON.stringify(refusal)).not.toContain('Registrele demonstrative');
+    }
     for (const args of [
       { documentId },
       { ...locate, path },
@@ -491,6 +552,12 @@ describe('verified paragraph and numbered article locations', () => {
       locatorStatus: 'exact_form_required',
     });
     expect(reads).toBe(0);
+    const maskedOnly = await masked.handler(select);
+    expect(maskedOnly.meta).toMatchObject({
+      article: { text: expect.stringContaining('CNP [CNP**]/2003') },
+    });
+    expect(maskedOnly.items?.[0]).toMatchObject({ text: target });
+    expect(JSON.stringify(maskedOnly)).not.toContain('1234567');
     for (const args of [position, select]) {
       const badForm = await internal.handler({ ...args, documentId: '9711' });
       expect(badForm.meta).toMatchObject({ paragraphStatus: 'not_resolved' });
@@ -512,6 +579,9 @@ describe('verified paragraph and numbered article locations', () => {
         expect(out.ok).toBe(true);
         expect(reply?.result).toMatchObject({ structuredContent: out });
         expect(JSON.stringify(reply?.result)).not.toContain('comunică decizia');
+        expect(JSON.stringify(reply?.result)).not.toContain('Registrele demonstrative');
+        expect(JSON.stringify(reply?.result)).not.toContain('1234567');
+        expect(JSON.stringify(out)).not.toContain('Registrele demonstrative');
         if (!('paragraphNumber' in args)) {
           expect(out.meta).toMatchObject({ locatorStatus: 'one_candidate' });
           expect(out.items?.[0]).toMatchObject({
@@ -529,9 +599,16 @@ describe('verified paragraph and numbered article locations', () => {
           expect(out.link).toContain('&nod=%22a4p2%22');
           expect(out.items?.[0]).not.toHaveProperty('text');
           expect(JSON.stringify(out)).not.toContain('8 zile');
+          expect(out.meta).not.toHaveProperty('article.text');
+          expect(out.meta).not.toHaveProperty('article.link');
         } else {
           expect(out.meta).toMatchObject({
-            article: { path, numberKey: '4' },
+            article: {
+              path,
+              numberKey: '4',
+              text: expect.stringContaining('sunt exceptate'),
+              link: 'https://fixture.invalid/legislation/acts/7?doc=%22f9711%22&nod=%22art4%22',
+            },
             textStatus: 'public_paragraph',
           });
           expect(out.link).toBe(

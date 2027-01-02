@@ -3796,7 +3796,7 @@ run('legal_v2 on real DDL', () => {
         [secondAt, text.length]
       );
       for (const quoted of [true, false]) {
-        const parts = quoted ? [first, second] : ['(1) Un exemplu.', '(2) În 10 zile.'];
+        const parts = quoted ? [first, second] : ['(1) X alin. (2)', '(2) În 10 zile.'];
         const full = text.replace(paragraph, parts.join('\n'));
         expect(full.length).toBe(text.length);
         await q('update legal_v2.text_units set text_sha256=$1 where unit_id=9711', [
@@ -3813,9 +3813,21 @@ run('legal_v2 on real DDL', () => {
             meta: { textStatus: 'public_paragraph' },
             items: [{ text: parts[1] }],
           });
+          const whole = await read();
+          const articleWords = [heading, ...parts].join('\n');
+          expect(whole.items?.[0]).toMatchObject({ text: articleWords });
+          expect(excerpt.meta).toMatchObject({
+            article: { text: articleWords, link: whole.link },
+          });
+          expect(excerpt.summary).toContain('complete article');
+          expect((await node(request)).meta).not.toHaveProperty('article.text');
+          const unreferenced = await readParagraph('1');
+          expect(unreferenced.meta?.['article']).toEqual({ path: 'a4', numberKey: '4' });
+          expect(unreferenced.summary).toContain('Only the requested paragraph in this edition.');
           continue;
         }
         expect(excerpt.meta).toMatchObject({ textStatus: 'unavailable' });
+        expect(excerpt.meta).not.toHaveProperty('article.text');
         for (const result of [excerpt, await node(request)]) {
           expect(result.meta).toMatchObject({ locatorStatus: 'paragraph' });
           expect(result.link).toContain('&nod=%22a4_al2%22');
