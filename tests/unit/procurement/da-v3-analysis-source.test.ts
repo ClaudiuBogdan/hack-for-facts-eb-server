@@ -658,14 +658,7 @@ describe('the buyer locality, through the authority rollup and the pinned geogra
   it('reads a locality crossed with a CPV or a supplier live', async () => {
     const byCpv = await run(
       (s) =>
-        s.breakdownFor(
-          ROUTE,
-          { ...COUNTY_YEAR, cpvDivision: '45' },
-          GEN,
-          'buyerSiruta',
-          25,
-          'value'
-        ),
+        s.breakdownFor(ROUTE, { ...LOCALITY, cpvDivision: '45' }, GEN, 'authority', 25, 'value'),
       { rollups: ALL }
     );
     expect(tablesOf(byCpv.data)).toContain('da_purchases');
@@ -684,6 +677,194 @@ describe('the buyer locality, through the authority rollup and the pinned geogra
     expect(tablesOf(data)).toEqual(GEO_ROLLUP);
     expect(data.join('\n')).not.toContain('g.territorial_siruta_code = $');
     expect(data.join('\n')).toContain(' and false');
+  });
+});
+
+describe('one county with one category, in a period', () => {
+  const TABLES = [
+    'da_rollup_county_month',
+    'da_rollup_cpv_month',
+    'da_rollup_authority_month',
+    'da_rollup_county_cpv_month',
+    'da_rollup_authority_cpv_month',
+    'da_rollup_supplier_month',
+    'da_rollup_supplier_cpv_month',
+    'da_rollup_authority_supplier_month',
+  ];
+  const ALL = [...TABLES, 'da_buyer_geography'];
+  const NO_PERIOD: AnalysisScope = {
+    grain: 'direct_acquisition',
+    buyerCounty: 'CJ',
+    cpvDivision: '45',
+  };
+  const SCOPE: AnalysisScope = { ...NO_PERIOD, from: '2025-01', to: '2025-12' };
+  type Source = ReturnType<typeof makeDaV3AnalysisSource>;
+  type Read = (s: Source, scope: AnalysisScope) => Promise<unknown>;
+  const ranked =
+    (dimension: string): Read =>
+    (s, scope) =>
+      s.breakdownFor(ROUTE, scope, GEN, dimension, 25, 'value');
+  const READS: readonly (readonly [string, Read])[] = [
+    ['the concentration', (s, scope) => s.concentrationFor(ROUTE, scope, GEN, 'value')],
+    ['suppliers ranked', ranked('supplier')],
+    ['buyers ranked', ranked('authority')],
+    ['localities ranked', ranked('buyerSiruta')],
+  ];
+  const totalsOf = (data: readonly string[]) =>
+    data.filter((text) => text.includes('as undated_value'));
+
+  it.each(READS)('%s: reads the totals from a monthly table', async (_label, read) => {
+    const { data } = await run((s) => read(s, SCOPE), { rollups: ALL });
+    const totals = totalsOf(data);
+    expect(totals).toHaveLength(1);
+    expect(totals[0]).toMatch(/"da_rollup_[a-z_]+" r/u);
+    expect(totals[0]).not.toContain('"da_purchases"');
+  });
+
+  it.each(READS.slice(0, 2))('%s: reads the suppliers from the purchases', async (_label, read) => {
+    const { data } = await run((s) => read(s, SCOPE), { rollups: ALL });
+    const rows = data.filter((text) => /as (?:supplier_count|cnt)\b/u.test(text));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const text of rows) expect(text).toContain('"da_purchases"');
+  });
+
+  it.each([
+    ['without a period', NO_PERIOD, ALL],
+    ['from before the first served day', { ...SCOPE, from: '2017-12' }, ALL],
+    ['without a beginning', { ...NO_PERIOD, to: '2025-12' }, ALL],
+    ['with a value bound', { ...SCOPE, valueMin: 1000 }, ALL],
+    ['with one buyer', { ...SCOPE, authorityCui: '4305857' }, ALL],
+    ['with a region', { ...SCOPE, buyerRegion: 'Nord-Vest' }, ALL],
+    ['without the published places', SCOPE, TABLES],
+    [
+      'without a table that holds the scope',
+      SCOPE,
+      ALL.filter((name) => !/_(?:county|authority)_cpv_month$/u.test(name)),
+    ],
+  ] as const)('%s: reads the totals with the rows', async (_label, scope, rollups) => {
+    const { data } = await run((s) => s.concentrationFor(ROUTE, scope, GEN, 'value'), { rollups });
+    const totals = totalsOf(data);
+    expect(totals).toHaveLength(1);
+    expect(totals[0]).toContain('"da_purchases"');
+    expect(data.find((text) => text.includes('as supplier_count'))).toContain('"da_purchases"');
+  });
+
+  const PLACED_ROLLUP = '"da_rollup_authority_cpv_month" r';
+  const byRank: readonly (readonly [string, Read, string])[] = [
+    ['buyers ranked', ranked('authority'), 'r.authority_cui as key'],
+    ['localities ranked', ranked('buyerSiruta'), 'g.territorial_siruta_code as key'],
+    [
+      'buyers counted',
+      (s, scope) => s.distinctSeriesFor(ROUTE, scope, GEN, 'authority', 'year', false),
+      'count(distinct r.authority_cui)',
+    ],
+  ];
+
+  it.each(byRank)(
+    "%s: reads the buyer's monthly table and the published places, never the purchases",
+    async (_label, read, key) => {
+      const { data } = await run((s) => read(s, SCOPE), { rollups: ALL });
+      expect(data.length).toBeGreaterThan(0);
+      for (const text of data) {
+        expect(text).toContain(PLACED_ROLLUP);
+        expect(text).toContain('"da_buyer_geography" g on g.authority_cui = r.authority_cui');
+        expect(text).toContain('g.county_code = $');
+        expect(text).not.toContain('"da_purchases"');
+      }
+      expect(data.some((text) => text.includes(key))).toBe(true);
+    }
+  );
+
+  it.each(
+    byRank.flatMap(([label, read]) =>
+      (
+        [
+          ['without a period', NO_PERIOD, ALL],
+          ['with a value bound', { ...SCOPE, valueMin: 1000 }, ALL],
+          ['with a region', { ...SCOPE, buyerRegion: 'Nord-Vest' }, ALL],
+          ['without the published places', SCOPE, TABLES],
+          [
+            'without the table',
+            SCOPE,
+            ALL.filter((name) => name !== 'da_rollup_authority_cpv_month'),
+          ],
+        ] as const
+      ).map(([what, scope, rollups]) => [`${label} ${what}`, read, scope, rollups] as const)
+    )
+  )('%s: reads the purchases', async (_label, read, scope, rollups) => {
+    const { data } = await run((s) => read(s, scope), { rollups });
+    expect(data.some((text) => text.includes('"da_purchases"'))).toBe(true);
+    expect(data.join('\n')).not.toContain(PLACED_ROLLUP);
+  });
+
+  const KEYS = [
+    { source_name: 'elicitatie_api_pub', portal_party_id: 'b-1' },
+    { source_name: 'elicitatie_istoric_api_pub', portal_party_id: 'b-2' },
+  ];
+  const listed =
+    (sort: 'value_desc' | 'value_asc' | 'date_desc'): Read =>
+    (s, scope) =>
+      s.recordsFor(ROUTE, scope, GEN, { sort, offset: 0, limit: 25 });
+  /** The reads that list or group the purchases themselves. */
+  const rowsOf = (captured: readonly CapturedQuery[]) =>
+    captured.filter(
+      (query) => query.sql.includes('"da_purchases" p') && !query.sql.includes('as undated_value')
+    );
+  const isLookUp = (query: CapturedQuery) =>
+    query.sql.trimStart().startsWith('select pp.source_name, pp.portal_party_id');
+
+  it.each([...READS.slice(0, 2), ['the list, largest first', listed('value_desc')] as const])(
+    "%s: reads the purchases by the ids of the county's buyers, looked up first",
+    async (_label, read) => {
+      const { captured } = await run((s) => read(s, SCOPE), { rollups: ALL, buyerKeys: KEYS });
+      const lookUps = captured.filter(isLookUp);
+      expect(lookUps).toHaveLength(1);
+      expect(lookUps[0]?.sql).toContain('t.county_code = $');
+      const rows = rowsOf(captured);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const { sql, parameters } of rows) {
+        expect(captured.findIndex(isLookUp)).toBeLessThan(
+          captured.findIndex((query) => query.sql === sql)
+        );
+        expect(sql.match(/p\.source_name = \$\d+ and p\.buyer_party_id = any\(/gu)).toHaveLength(2);
+        for (const key of KEYS) {
+          expect(parameters).toContain(key.source_name);
+          expect(parameters).toContainEqual([key.portal_party_id]);
+        }
+        // The place is not read again, and no buyer is joined to find it.
+        expect(sql).not.toContain('"da_buyer_geography"');
+        expect(sql).not.toContain('left join "procurement_v3"."da_parties_public" b');
+      }
+    }
+  );
+
+  it('the list, largest first: picks the page before it looks a party up', async () => {
+    const { captured } = await run((s) => listed('value_desc')(s, SCOPE), {
+      rollups: ALL,
+      buyerKeys: KEYS,
+    });
+    for (const { sql } of rowsOf(captured))
+      expect(sql).toMatch(/limit \$\d+ offset \$\d+\) p\s+left join lateral/u);
+  });
+
+  it('matches nothing where the county has no buyer', async () => {
+    const { captured } = await run((s) => listed('value_desc')(s, SCOPE), { rollups: ALL });
+    for (const { sql } of rowsOf(captured)) expect(sql).toMatch(/ and false and /u);
+  });
+
+  it.each([
+    ['without a period', READS[0]?.[1], NO_PERIOD, ALL],
+    ['with a value bound', READS[0]?.[1], { ...SCOPE, valueMin: 1000 }, ALL],
+    ['with a region', READS[1]?.[1], { ...SCOPE, buyerRegion: 'Nord-Vest' }, ALL],
+    ['without the published places', READS[1]?.[1], SCOPE, TABLES],
+    ['from before the first served day', READS[0]?.[1], { ...SCOPE, from: '2017-12' }, ALL],
+    ['the list, smallest first', listed('value_asc'), SCOPE, ALL],
+    ['the list, newest first', listed('date_desc'), SCOPE, ALL],
+  ] as const)('%s: reads the place with the rows', async (_label, read, scope, rollups) => {
+    if (read === undefined) throw new Error('no read');
+    const { captured } = await run((s) => read(s, scope), { rollups, buyerKeys: KEYS });
+    expect(captured.filter(isLookUp)).toEqual([]);
+    for (const { sql } of rowsOf(captured)) expect(sql).toContain('t.county_code = $');
   });
 });
 
