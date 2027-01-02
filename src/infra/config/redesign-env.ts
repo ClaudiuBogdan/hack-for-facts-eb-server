@@ -6,12 +6,15 @@
  * Throws on a missing required var so boot fails fast. Secrets are never logged.
  */
 
+import { isIP } from 'node:net';
+
 import { Type, type Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 
 import { parseTrustProxy, type TrustProxySetting } from './trust-proxy.js';
 import { isTrustedHttpsOrigin } from '../../common/utils/trusted-https-origin.js';
 
+import type { EurostatQueueConfig } from '../database/eurostat-queue-client.js';
 import type { QueueRedisHealthConfig } from '../queue/redis-health.js';
 
 const RedesignEnvSchema = Type.Object({
@@ -53,6 +56,12 @@ const RedesignEnvSchema = Type.Object({
   ELECTIONS_ENABLED: Type.Optional(Type.String()),
   /** 'true' serves the Eurostat module; standalone server only. Off by default. */
   EUROSTAT_ENABLED: Type.Optional(Type.String()),
+  /** The restricted login that queues datasets in the raw database. Unset: NOTIFY on the serving DB. */
+  EUROSTAT_QUEUE_DATABASE_URL: Type.Optional(Type.String({ minLength: 1 })),
+  /** Private CA PEM path. Unset: the public CAs. */
+  EUROSTAT_QUEUE_DB_CA_FILE: Type.Optional(Type.String({ minLength: 1 })),
+  /** The DNS name in the certificate; needed for TLS when the URL has an IP address. */
+  EUROSTAT_QUEUE_DB_TLS_SERVERNAME: Type.Optional(Type.String({ minLength: 1 })),
   /** 'true' offers the case list by legal act (GraphQL, REST, MCP). Off by default. */
   JUDICIAL_CASES_BY_ACT_ENABLED: Type.Optional(Type.String()),
   /** Paging access (owner, 1 Dec 2026): later pages of index lists are gated unless 'false'. */
@@ -228,6 +237,8 @@ export interface RedesignConfig {
   readonly electionsEnabled?: boolean;
   /** The Eurostat module; standalone server only. */
   readonly eurostatEnabled?: boolean;
+  /** Standalone server only, and used only with `eurostatEnabled`. */
+  readonly eurostatQueue?: EurostatQueueConfig;
   readonly judicialCasesByActEnabled?: boolean;
   /** Anonymous callers read only the first page of gated lists; on unless PAGING_AUTH_ENFORCED=false. */
   readonly pagingAuthEnforced: boolean;
@@ -298,6 +309,9 @@ const parseIntOr = (raw: string | undefined, fallback: number): number => {
  */
 const STANDALONE_ONLY_KEYS = [
   'EUROSTAT_ENABLED',
+  'EUROSTAT_QUEUE_DATABASE_URL',
+  'EUROSTAT_QUEUE_DB_CA_FILE',
+  'EUROSTAT_QUEUE_DB_TLS_SERVERNAME',
   'PORT',
   'HOST',
   'LOG_LEVEL',
@@ -723,6 +737,95 @@ const composeCompaniesAnalytics = (e: RedesignEnv): CompaniesAnalyticsCompositio
   };
 };
 
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** The last label starts with a letter, so no IP address in any spelling matches. */
+const DNS_NAME = /^(?:[a-z0-9_-]+\.)*[a-z][a-z0-9_-]*$/iu;
+
+/** Undefined when the percent-encoding is malformed; the thrown error is never passed on. */
+const decodeUrlPart = (part: string): string | undefined => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The user pg signs in with: the last `user` parameter, else the one before the host. pg takes a
+ * malformed encoding literally. Undefined when the URL does not show it.
+ */
+const servingUserOf = (serving: string): string | undefined => {
+  const url = URL.parse(serving);
+  if (url === null) return undefined;
+  return (
+    nonEmpty(url.searchParams.getAll('user').at(-1)) ??
+    nonEmpty(decodeUrlPart(url.username) ?? url.username)
+  );
+};
+
+/**
+ * The Eurostat queue login. The URL must name everything itself, the port too: a part left out
+ * would be taken from the PG* variables, which can be those of the serving database. TLS is
+ * verified everywhere except on a loopback host without TLS settings, and always against a DNS
+ * name. The messages name keys, never values, and carry no cause.
+ */
+const composeEurostatQueue = (e: RedesignEnv): EurostatQueueConfig | undefined => {
+  const url = e.EUROSTAT_QUEUE_DATABASE_URL;
+  const caFile = e.EUROSTAT_QUEUE_DB_CA_FILE;
+  const tlsServername = e.EUROSTAT_QUEUE_DB_TLS_SERVERNAME;
+  if (url === undefined) {
+    if (caFile !== undefined || tlsServername !== undefined)
+      throw new Error('Eurostat queue TLS settings require EUROSTAT_QUEUE_DATABASE_URL');
+    return undefined;
+  }
+  const target = URL.parse(url);
+  const user = target === null ? undefined : decodeUrlPart(target.username);
+  if (
+    target === null ||
+    (target.protocol !== 'postgres:' && target.protocol !== 'postgresql:') ||
+    target.hostname === '' ||
+    target.port === '' ||
+    target.port === '0' ||
+    user === undefined ||
+    user === '' ||
+    target.password === '' ||
+    decodeUrlPart(target.password) === undefined ||
+    target.pathname.length < 2 ||
+    decodeUrlPart(target.pathname) === undefined ||
+    target.search !== '' ||
+    target.hash !== ''
+  )
+    throw new Error(
+      'EUROSTAT_QUEUE_DATABASE_URL must be a PostgreSQL URL with a user, password, host, port and database, without parameters'
+    );
+  for (const [key, serving] of [
+    ['PROD_DATABASE_URL', e.PROD_DATABASE_URL],
+    ['PROCUREMENT_DATABASE_URL', nonEmpty(e.PROCUREMENT_DATABASE_URL)],
+  ] as const) {
+    if (serving === undefined) continue;
+    const servingUser = servingUserOf(serving);
+    // An unknown login cannot be told apart from this one.
+    if (servingUser === undefined)
+      throw new Error(`EUROSTAT_QUEUE_DATABASE_URL requires ${key} to name its user`);
+    if (servingUser === user)
+      throw new Error(`EUROSTAT_QUEUE_DATABASE_URL must not use the user of ${key}`);
+  }
+  if (LOOPBACK_HOSTS.has(target.hostname) && caFile === undefined && tlsServername === undefined)
+    return { url };
+  const host = target.hostname.replace(/^\[|\]$/gu, '');
+  // pg replaces the TLS name of a DNS host, so another name works only with an IP address.
+  if (tlsServername !== undefined && tlsServername !== host && isIP(host) === 0)
+    throw new Error(
+      'EUROSTAT_QUEUE_DB_TLS_SERVERNAME must match the database host unless the host is an IP address'
+    );
+  const servername = tlsServername ?? host;
+  if (!DNS_NAME.test(servername))
+    throw new Error(
+      'The Eurostat queue needs a DNS name for TLS: set EUROSTAT_QUEUE_DB_TLS_SERVERNAME when the host is an IP address'
+    );
+  return { url, tls: { servername, ...(caFile !== undefined && { caFile }) } };
+};
+
 export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
   const e = parseRedesignEnv(env);
 
@@ -828,12 +931,14 @@ export const loadRedesignConfig = (env: NodeJS.ProcessEnv): RedesignConfig => {
 
   const companiesAnalytics = composeCompaniesAnalytics(e);
   const queueRedis = composeQueueRedis(e);
+  const eurostatQueue = composeEurostatQueue(e);
 
   return {
     ...composeEmbeddedKernel(e),
     pagingAuthEnforced: e.PAGING_AUTH_ENFORCED !== 'false',
     ngoFinderEnabled: e.NGO_FINDER_ENABLED === 'true',
     eurostatEnabled: e.EUROSTAT_ENABLED === 'true',
+    ...(eurostatQueue !== undefined && { eurostatQueue }),
     ...(mcpOAuthResource !== undefined && { mcpOAuthResource }),
     ...(e.OPENAI_APPS_CHALLENGE !== undefined && { openaiAppsChallenge: e.OPENAI_APPS_CHALLENGE }),
     ...(companiesAnalytics !== undefined && { companiesAnalytics }),

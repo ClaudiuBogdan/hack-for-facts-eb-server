@@ -2,8 +2,8 @@
 
 The standalone redesign API includes [Eurostat](../../src/modules/eurostat/index.ts)
 only when `EUROSTAT_ENABLED=true`. Leave it off until the [rollout](#rollout)
-conditions are met. The API makes no upstream requests. There is no write path
-or extraction queue in the server.
+conditions are met. The API makes no upstream requests. The serving connection stays read-only.
+A separate login can submit a public code to the raw queue.
 
 ## Romanian catalogue text
 
@@ -209,10 +209,25 @@ labels and retain the original English title for attribution.
 
 Search reads the catalogue without fetching observations. An eligible dataset
 read without a stored version returns `available=false` and `cacheStatus=pending`.
-On a stale hit the same read returns the saved figures immediately. After
-the read transaction, the API can send the public code on the PostgreSQL
-`eurostat_demand` notification channel. The API never writes a serving row.
-A signal is a hint, so the caller may need to retry if the listener was offline.
+On a stale hit the same read returns the saved figures immediately. After the
+read transaction, the API can send the public code through one of two channels.
+
+- With no queue URL it uses PostgreSQL `eurostat_demand` notifications. A later
+  request must retry if the listener was offline.
+- With `EUROSTAT_QUEUE_DATABASE_URL` it calls only
+  `eurostat_raw.enqueue_demand(text)`. Use a separate login with CONNECT,
+  schema USAGE and function EXECUTE only. Include the port and no URL options.
+  Set `EUROSTAT_QUEUE_DB_CA_FILE` to the database CA, and for an IP address
+  set `EUROSTAT_QUEUE_DB_TLS_SERVERNAME` to the certificate DNS name.
+  The two-connection pool is independent of the serving pool. An admitted
+  request survives worker downtime. Admission is bounded and may be refused.
+  Check `eurostat_demand` log events for delivery failures. The API does
+  not retry via notifications when this connection fails.
+
+Roll out readers before publishing a catalogue that references earlier cached
+series. Deploy the independent worker and verify its queue before setting the
+URL. Remove the three queue settings to restore notification delivery, keeping
+the old listener available until the new delivery path has been verified.
 
 The scraper checks Eurostat on a hit when 24 hours have elapsed since the
 last successful check. The serving snapshot stays readable while checking and

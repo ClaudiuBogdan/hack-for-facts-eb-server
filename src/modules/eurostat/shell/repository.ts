@@ -5,12 +5,12 @@
  */
 import { sql, type Kysely } from 'kysely';
 
-import { makeDemandSignal } from './demand.js';
 import { describe, members, search } from './queries/catalog.js';
 import { makeMemo, type Memo } from './queries/memo.js';
 import { EurostatError, resolveRelease, type Release, type Trx } from './queries/release.js';
 import { compare, series } from './queries/series.js';
 
+import type { DemandSignal } from './demand.js';
 import type { ExplorerSeries, Input, Operation, Responses } from '../core/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
@@ -58,8 +58,10 @@ const explorer = async (
 
 const READS: Reads = { search, describe, members, series, compare, explorer };
 
-export const createEurostatRepository = (db: Kysely<ProdDatabase>): EurostatRepository => {
-  const signal = makeDemandSignal(db);
+export const createEurostatRepository = (
+  db: Kysely<ProdDatabase>,
+  signal: DemandSignal
+): EurostatRepository => {
   const memo = makeMemo(MEMO_SIZE);
   return {
     run: async (operation, input) => {

@@ -71,6 +71,7 @@ const main = async (): Promise<void> => {
     anafSecondaryLinksEnabled: config.anafSecondaryLinksEnabled ?? false,
     electionsEnabled: config.electionsEnabled ?? false,
     eurostatEnabled: config.eurostatEnabled ?? false,
+    ...(config.eurostatQueue !== undefined && { eurostatQueue: config.eurostatQueue }),
     judicialCasesByActEnabled: config.judicialCasesByActEnabled ?? false,
     pagingAuthEnforced: config.pagingAuthEnforced,
     ...(config.openaiAppsChallenge !== undefined && {

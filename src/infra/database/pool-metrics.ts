@@ -2,7 +2,7 @@ import { createHistogram, performance, type RecordableHistogram } from 'node:per
 
 import pg from 'pg';
 
-type PoolName = 'general' | 'procurement' | 'disclosure' | 'user';
+type PoolName = 'general' | 'procurement' | 'disclosure' | 'user' | 'eurostat_queue';
 type Counts = Pick<pg.Pool, 'totalCount' | 'idleCount' | 'waitingCount'>;
 type OnConnect = Parameters<pg.Pool['connect']>[0];
 

@@ -65,10 +65,11 @@ export const NO_SERIES =
 /** Up to this many possible series are looked up one by one in the unique index. */
 const MAX_POINTS = 1_000;
 
+/** A carried version has its product row in this release and its series in an earlier one. */
 const ofDataset = ({ release, code, product }: Target): Selection =>
   product.snapshot === undefined
     ? sql`s.publication_id = ${release.id} and s.code = ${code}`
-    : sql`s.publication_id = ${release.id} and s.code = ${code} and s.snapshot = ${product.snapshot}`;
+    : sql`s.publication_id = ${product.series_publication_id ?? release.id} and s.code = ${code} and s.snapshot = ${product.snapshot}`;
 
 /** The series with exactly these dimensions. Each point must have a member for every axis. */
 export const atPoints = (target: Target, points: readonly Filters[]): Selection =>

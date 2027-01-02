@@ -59,6 +59,10 @@ import { registerUsageSignals, usageSignalFrameworkErrors } from './usage-signal
 import { registerUserStoreRoutes } from './user-store-routes.js';
 import { isTrustedHttpsOrigin } from '../common/utils/trusted-https-origin.js';
 import { fastifyTrustProxy, type TrustProxySetting } from '../infra/config/trust-proxy.js';
+import {
+  makeEurostatQueuePool,
+  type EurostatQueueConfig,
+} from '../infra/database/eurostat-queue-client.js';
 import { makePoolCheck } from '../infra/database/readiness.js';
 import {
   makeGraphQLErrorFormatter,
@@ -224,6 +228,8 @@ export interface BuildRedesignAppDeps {
   readonly electionsEnabled?: boolean;
   /** Enabled only after schema `eurostat` holds a published release (env EUROSTAT_ENABLED). */
   readonly eurostatEnabled?: boolean;
+  /** The restricted login that queues Eurostat datasets; absent, the module sends NOTIFY. */
+  readonly eurostatQueue?: EurostatQueueConfig;
   /** Offer the judicial case list by legal act (GraphQL, REST, MCP). Off by default. */
   readonly judicialCasesByActEnabled?: boolean;
   /** Procurement composition (ClickHouse, record-list search, DA window), validated by the entrypoint. */
@@ -753,9 +759,21 @@ export const registerRedesignSurface = async (
       deps.corsAllowedOrigins[0] === 'https://dev.transparenta.eu'
         ? 'https://dev.transparenta.eu'
         : undefined);
+    const eurostatQueue =
+      deps.eurostatQueue === undefined
+        ? undefined
+        : makeEurostatQueuePool(deps.eurostatQueue, () => {
+            app.log.warn({ event: 'eurostat_queue_connection' }, 'Eurostat queue connection lost');
+          });
+    if (eurostatQueue !== undefined) {
+      app.addHook('onClose', async () => {
+        await eurostatQueue.end();
+      });
+    }
     const eurostat = makeEurostatModule({
       db: kernel.db,
       logger: app.log,
+      ...(eurostatQueue !== undefined && { queue: eurostatQueue }),
       ...(eurostatClient !== undefined && { clientBaseUrl: eurostatClient }),
     });
     moduleSlices.push(eurostat.graphqlSlice);

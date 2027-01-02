@@ -178,6 +178,11 @@ export interface ProductRow {
    * `cached_series` under this snapshot, not in `product` and `series`.
    */
   readonly snapshot?: string;
+  /**
+   * Only for a cached product carried into a newer catalogue: the publication whose
+   * `cached_series` rows it shares. Null: its own. Answers and pins never name it.
+   */
+  readonly series_publication_id?: string | null;
   readonly source_updated?: string;
   readonly verified_at?: string;
 }

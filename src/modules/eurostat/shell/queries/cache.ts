@@ -41,6 +41,8 @@ interface StateRow {
   readonly stale: boolean;
   readonly snapshot: string | null;
   readonly reason: RefreshHint['reason'] | null;
+  /** Whether `cached_product` has the column `series_publication_id`. */
+  readonly names_series: boolean;
 }
 
 const NOTHING = { product: undefined, refresh: undefined } as const;
@@ -60,6 +62,9 @@ export const isInstalled = async (trx: Transaction<ProdDatabase>): Promise<boole
  *
  * Only the current catalogue gets a hint, and never before `retry_at`. Without a `retry_at` the
  * loader may try at once, except for a dataset held for review.
+ *
+ * The column check reads the catalog in the same snapshot as the rows, so a migration that commits
+ * during the read changes neither.
  */
 const readState = async (
   trx: Transaction<ProdDatabase>,
@@ -78,7 +83,12 @@ const readState = async (
              when not coalesce(s.retry_at <= now(), s.status <> 'held', true) then null
              when s.snapshot is null then 'missing'
              when coalesce(s.checked_at < now() - interval '24 hours', true) then 'stale'
-           end as reason
+           end as reason,
+           exists (
+             select 1 from pg_catalog.pg_attribute a
+             where a.attrelid = to_regclass('eurostat.cached_product')
+               and a.attname = 'series_publication_id' and not a.attisdropped
+           ) as names_series
     from eurostat.dataset d
     left join eurostat.cache_state s on s.publication_id = d.publication_id and s.code = d.code
     where d.publication_id = ${publication} and d.code = ${code}
@@ -115,8 +125,10 @@ export const readCached = async <Row>(
             : 'held';
     return { product: undefined, refresh, status };
   }
+  const seriesPublication = state.names_series ? sql`p.series_publication_id` : sql`null::text`;
   const { rows } = await sql<Row & { readonly snapshot: string }>`
     select ${columns}, p.snapshot,p.source_updated,
+           ${seriesPublication} as series_publication_id,
            to_char(p.verified_at at time zone 'UTC', ${ISO}) as verified_at
     from eurostat.cached_product p
     where p.publication_id = ${publication} and p.code = ${code} and p.snapshot = ${snapshot}
