@@ -128,7 +128,7 @@ export const parseExactCitation = (raw: string): LegalCitationKey | null => {
   // English law numbers use the same key. Keep issuer and provision queries on
   // the normal retrieval path and leave the loose citation parser unchanged.
   const text = normalize(raw)
-    .replace(/ ?[,;.:?!]+$/u, '')
+    .replace(/ ?(?<![,;.:?!])[,;.:?!]+$/u, '')
     .replace(/^law (?:no\.? )?(?=\d)/u, 'legea ');
   const m = /^([a-z]+) ?(\d{1,5}) ?\/ ?(\d{4})$/u.exec(text);
   if (m === null) return null;
