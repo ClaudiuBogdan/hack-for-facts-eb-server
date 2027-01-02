@@ -32,6 +32,7 @@
  */
 
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { TypeCompiler } from '@sinclair/typebox/compiler';
 import { Value } from '@sinclair/typebox/value';
 import { err, fromThrowable, ok, type Result } from 'neverthrow';
 
@@ -136,10 +137,16 @@ const StoredMark = Type.Object({
   link_ordinal: Type.Optional(Type.Integer({ minimum: 0 })),
 });
 
-const StoredChunkBody = Type.Object({
+export const StoredChunkBody = Type.Object({
   blocks: Type.Array(StoredBlock),
   marks: Type.Array(StoredMark),
 });
+/**
+ * Compiled once, when the API starts; an API that cannot compile it does not start. It guards the
+ * shape of the fields above. An unknown field passes it, and is dropped by the builders below.
+ */
+export const storedChunkContract = TypeCompiler.Compile(StoredChunkBody);
+
 const StoredHead = Type.Object({
   format: Type.Literal('tldf-unit'),
   format_version: Type.Literal('1'),
@@ -487,7 +494,7 @@ interface ParsedChunk {
 const parseStoredChunk = (text: string, seq: string) => {
   const parsed = parseJson(text);
   if (parsed.isErr()) return err(`chunk ${seq} is not JSON`);
-  if (!Value.Check(StoredChunkBody, parsed.value)) {
+  if (!storedChunkContract.Check(parsed.value)) {
     return err(`chunk ${seq} breaks the tldf-unit contract`);
   }
   return ok(
