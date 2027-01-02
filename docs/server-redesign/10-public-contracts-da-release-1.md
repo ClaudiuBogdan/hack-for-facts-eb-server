@@ -342,8 +342,15 @@ money_geo.
   `pg_read_all_data` reads it from the migration on), so a new rollup is registered and deployed only after its fill
   is verified for the serving `data_as_of`; later publishes keep facts, rollups and the release pointer in one
   transaction (`da_rollup_authority_cpv_month`, 23 Nov).
+- **The buyer's place** comes from `da_buyer_geography`, pinned to the publication, joined to a rollup by the buyer's
+  code: to `da_rollup_authority_month` for SIRUTA scopes and breakdowns, and to `da_rollup_authority_cpv_month` for one
+  county with one category.
+- **One county with one category, in a period, no other filter** (from the first served day on): the totals come from
+  `da_rollup_county_cpv_month`, the breakdowns by buyer and by locality from the joined rollup above. The supplier
+  breakdown, the concentration and the record page in value order read `da_purchases` by the party ids of the county's
+  buyers, looked up first in the same snapshot.
 - **No rollup covers:**
-  - SIRUTA scopes or breakdowns;
+  - SIRUTA scopes crossed with a CPV or a supplier;
   - counted-value bounds;
   - record pages (the page rows; their total uses a rollup);
   - combinations no table holds (e.g. authority × supplier × CPV).

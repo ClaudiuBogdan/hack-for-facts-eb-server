@@ -140,7 +140,7 @@ export const READS_WITH_OWN_KEY = {
     'get_judicial_court(institutionCode)',
     'get_judicial_decision(decisionId)',
     'get_judicial_decision_by_source(sourceRef, sourceSystem)',
-    'get_legal_node(documentId, includeText?, path)',
+    'get_legal_node(articleNumber?, documentId, includeText?, paragraphNumber?, path?)',
     'get_parliament_law_lineage(actId, includeBallots?, roles?)',
     'get_parliament_speech_context(speechKey)',
     'get_parliament_stenogram_session(limit?, offset?, sessionKey)',

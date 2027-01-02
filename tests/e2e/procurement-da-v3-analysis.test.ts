@@ -830,6 +830,8 @@ describe('rollups answer exactly as the live rows', () => {
     // A buyer and a CPV filter together, unbounded: the authority x CPV table answers every
     // shape, and its zeroed row for this buyer and code (in an empty month) must add nothing.
     { authorityCui: '1000001', cpvDivision: '44' },
+    // One county with one category, in a period: part of each answer is read from a monthly table.
+    { buyerCounty: 'AB', cpvDivision: '44', from: '2024-03', to: '2025-06' },
   ];
 
   const DISTINCT = [
@@ -1026,6 +1028,8 @@ describe('rollups answer exactly as the live rows', () => {
     // A locality with its own county, and with a region it is not in (no rows).
     { buyerSiruta: '777', buyerCounty: 'AB' },
     { buyerSiruta: '777', buyerRegion: 'Vest' },
+    // Localities ranked in one county with one category, in a period.
+    { buyerCounty: 'AB', cpvDivision: '44', from: '2024-03', to: '2025-06' },
     // Localities ranked under a buyer, alone and with a county.
     { authorityCui: '1000001' },
     { buyerCounty: 'AB', authorityCui: '1000002' },
@@ -1133,7 +1137,7 @@ describe('rollups answer exactly as the live rows', () => {
       );
       expect(batteryRefusals()).toHaveLength(live.length);
       expect(refused.map(([index]) => index)).toEqual(expectedRefused);
-      expect(expectedRefused).toHaveLength(92);
+      expect(expectedRefused).toHaveLength(96);
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: rolled[index] }).toEqual({ index, answer: live[index] });
       // Every rollup and the pinned geography were read, not just present (a rollup the login
@@ -1153,9 +1157,20 @@ describe('rollups answer exactly as the live rows', () => {
         statements.some(
           (text) =>
             text.includes('"procurement_v3"."da_rollup_authority_cpv_month"') &&
+            text.includes('r.authority_cui = $') &&
             text.includes('left(r.cpv8, 2) =')
         )
       ).toBe(true);
+      // One county with one category: no scope totals are read from the purchases.
+      expect(
+        statements.filter(
+          (text) =>
+            text.includes('"procurement_v3"."da_purchases"') &&
+            text.includes('as undated_value') &&
+            text.includes('t.county_code = $') &&
+            !text.includes('p.counted_value >= $')
+        )
+      ).toEqual([]);
       // The buyer's locality: every answer equals the live one, none fails, and the aggregates
       // read the buyer rollup joined to the pinned geography, never the purchases (only the
       // records page lists purchases).
@@ -1177,6 +1192,7 @@ describe('rollups answer exactly as the live rows', () => {
       );
       expect(joined.some((text) => text.includes('g.territorial_siruta_code as key'))).toBe(true);
       expect(joined.some((text) => text.includes('g.territorial_siruta_code = $'))).toBe(true);
+      expect(joined.some((text) => text.includes('da_rollup_authority_cpv_month'))).toBe(true);
       // Besides the records page's rows, only the publication's quality measurement (meta, read once
       // per publication) may read the purchases.
       expect(
@@ -2046,6 +2062,157 @@ describe('rollups answer exactly as the live rows', () => {
         db
       );
       await sql`analyze procurement_v3.da_purchases`.execute(db);
+    }
+  });
+
+  it("answers one county with one category by its buyers' ids exactly as by their joined place, across sources and a shared id", async () => {
+    // The county's first buyer has an id in each source; the archive one is another county's buyer
+    // in the current source. The same questions with the county's own region beside it take no row
+    // away and keep the joins: both forms must give one answer.
+    if (db === undefined || container === undefined) throw new Error('no database');
+    const ARCHIVE = 'elicitatie_istoric_api_pub';
+    const owner = db;
+    const statements: string[] = [];
+    const logged = new Kysely<ProdDatabase>({
+      dialect: new PostgresDialect({
+        pool: new pg.Pool({ connectionString: container.getConnectionUri(), max: 1 }),
+      }),
+      log: (event) => {
+        if (event.query.sql.includes('"da_purchases" p')) statements.push(event.query.sql);
+      },
+    });
+    const PLACED = `procurement_v3.da_purchases p
+      join procurement_v3.da_parties b on b.source_name = p.source_name and b.party_kind = 'buyer'
+        and b.portal_party_id = p.buyer_party_id and b.fiscal_code_status = 'valid'
+      join procurement_v3.da_buyer_geography t on t.authority_cui = b.fiscal_code_clean`;
+    try {
+      await sql`insert into procurement_v3.da_parties
+          (source_name, party_kind, portal_party_id, fiscal_code_clean, fiscal_code_status, name_as_written)
+        values (${SOURCE}, 'buyer', 'kb1', '1000077', 'valid', 'B'),
+               (${ARCHIVE}, 'buyer', 'kb2', '1000077', 'valid', 'B'),
+               (${SOURCE}, 'buyer', 'kb2', '1000078', 'valid', 'C'),
+               (${ARCHIVE}, 'buyer', 'kb3', '1000079', 'valid', 'D'),
+               (${SOURCE}, 'buyer', 'kb4', '1000077', 'invalid', 'E')`.execute(db);
+      await sql`insert into procurement_v3.da_buyer_geography
+          (authority_cui, territorial_siruta_code, county_code, region)
+        values ('1000077', '777', 'AB', 'Centru'), ('1000079', '776', 'AB', 'Centru'),
+               ('1000078', '54975', 'CJ', 'Nord-Vest')`.execute(db);
+      await sql`insert into procurement_v3.da_purchases
+          (purchase_id, source_name, outcome, finalization_day, counted, counted_value, symbolic_price,
+           category_code, buyer_party_id, supplier_party_id)
+        select 'kc-' || r.tag || '-' || g, r.source, 'accepted',
+               case when g % 10 = 0 then null else date '2024-01-01' + (g * 7) % 700 end,
+               g % 7 <> 0, case when g % 7 <> 0 then r.base + g % 5 end, false,
+               case when g % 11 = 0 then '45777777-7' else '44777777-7' end, r.buyer,
+               (array[${COMPANY.portalPartyId}, 'rc2', ${SOLE_TRADER.portalPartyId}, null])[1 + g % 4]
+        from (values ('a', ${SOURCE}, 'kb1', 10, 40), ('b', ${ARCHIVE}, 'kb2', 20, 30),
+                     ('c', ${SOURCE}, 'kb2', 900, 20), ('d', ${ARCHIVE}, 'kb3', 30, 20),
+                     ('e', ${SOURCE}, 'kb4', 900, 20)) as r(tag, source, buyer, base, n),
+             generate_series(1, r.n) g`.execute(db);
+      for (const [table, keys] of [
+        ['da_rollup_county_cpv_month', 't.county_code, t.region'],
+        ['da_rollup_authority_cpv_month', 'b.fiscal_code_clean'],
+      ] as const)
+        await sql
+          .raw(
+            `insert into procurement_v3.${table} (${keys.includes('county') ? 'county_code, region' : 'authority_cui'},
+               cpv8, month, purchases, counted_purchases, counted_value, symbolic_purchases)
+             select ${keys}, left(p.category_code, 8), date_trunc('month', p.finalization_day)::date,
+                    count(*), count(*) filter (where p.counted),
+                    coalesce(sum(p.counted_value) filter (where p.counted), 0), 0
+             from ${PLACED}
+             where p.purchase_id like 'kc-%'
+               and (p.source_name <> '${ARCHIVE}' or p.finalization_day is not null)
+             group by ${keys}, left(p.category_code, 8), date_trunc('month', p.finalization_day)::date`
+          )
+          .execute(db);
+      const source = makeDaV3AnalysisSource(logged, noNaturalPersonForms);
+      const gen = (await source.generation())._unsafeUnwrap();
+      if (gen === null) throw new Error('no generation');
+      const byIds = {
+        ...DA,
+        buyerCounty: 'AB',
+        cpvClass: '4477',
+        from: '2024-02',
+        to: '2025-06',
+      } as const;
+      const byPlace = { ...byIds, buyerRegion: 'Centru' } as const;
+      const PLACE = '"da_buyer_geography" t';
+      const answers = async (scope: typeof byIds | typeof byPlace): Promise<unknown[]> => {
+        const out: unknown[] = [];
+        for (const basis of ['value', 'count'] as const)
+          out.push((await source.concentrationFor(DA, scope, gen, basis))._unsafeUnwrap());
+        for (const dimension of ['supplier', 'authority', 'buyerSiruta'] as const)
+          for (const rankBy of ['value', 'count', 'countedCount'] as const)
+            out.push(
+              (await source.breakdownFor(DA, scope, gen, dimension, 1, rankBy))._unsafeUnwrap()
+            );
+        return out;
+      };
+      const placed = await answers(byPlace);
+      expect(statements.length).toBeGreaterThan(0);
+      for (const text of statements) expect(text).toContain(PLACE);
+      statements.length = 0;
+      expect(await answers(byIds)).toEqual(placed);
+      // Only the suppliers are read from the purchases, and those reads name no place.
+      expect(statements.length).toBeGreaterThan(0);
+      for (const text of statements) {
+        expect(text).toContain('s.fiscal_code_clean');
+        expect(text).not.toContain(PLACE);
+      }
+      // Two public suppliers and the withheld one: a real answer, not an empty one.
+      expect(placed[0]).toMatchObject({ supplierCount: 3 });
+
+      // The list, largest first: each page is its slice of the one ORDER BY, past the valued rows
+      // (five to a page, so one page holds rows of both kinds), and each row is served the same way.
+      const expected = (
+        await sql<{ id: string }>`select p.purchase_id as id from ${sql.raw(PLACED)}
+          where t.county_code = 'AB' and left(p.category_code, 4) = '4477'
+            and p.finalization_day >= date '2024-02-01' and p.finalization_day < date '2025-07-01'
+          order by case when p.counted then p.counted_value end desc nulls last,
+                   p.purchase_id desc`.execute(owner)
+      ).rows.map((row) => row.id);
+      expect(expected.length).toBeGreaterThan(30);
+      statements.length = 0;
+      const served: unknown[][] = [];
+      for (const scope of [byIds, byPlace]) {
+        const whole: unknown[] = [];
+        const pages: { total: string; ids: string[] }[] = [];
+        for (let offset = 0; offset < expected.length + 5; offset += 5) {
+          const page = await source.recordsFor(DA, scope, gen, {
+            sort: 'value_desc',
+            offset,
+            limit: 5,
+          });
+          const { total, rows } = page._unsafeUnwrap();
+          pages.push({ total, ids: rows.map((row) => row.id) });
+          whole.push(...rows);
+        }
+        expect(pages).toEqual(
+          pages.map((_, i) => ({
+            total: String(expected.length),
+            ids: expected.slice(i * 5, (i + 1) * 5),
+          }))
+        );
+        served.push(whole);
+        if (scope === byIds) for (const text of statements) expect(text).not.toContain(PLACE);
+      }
+      expect(served[0]).toEqual(served[1]);
+    } finally {
+      await logged.destroy();
+      await sql`delete from procurement_v3.da_purchases where purchase_id like 'kc-%'`.execute(db);
+      await sql`delete from procurement_v3.da_parties where portal_party_id in ('kb1', 'kb2', 'kb3', 'kb4')`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.da_buyer_geography where authority_cui in ('1000077', '1000078', '1000079')`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.da_rollup_county_cpv_month where cpv8 in ('44777777', '45777777')`.execute(
+        db
+      );
+      await sql`delete from procurement_v3.da_rollup_authority_cpv_month where cpv8 in ('44777777', '45777777')`.execute(
+        db
+      );
     }
   });
 
