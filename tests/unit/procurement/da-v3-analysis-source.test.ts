@@ -687,6 +687,76 @@ describe('the buyer locality, through the authority rollup and the pinned geogra
   });
 });
 
+describe('one county with one category, in a period', () => {
+  const TABLES = [
+    'da_rollup_county_month',
+    'da_rollup_cpv_month',
+    'da_rollup_authority_month',
+    'da_rollup_county_cpv_month',
+    'da_rollup_authority_cpv_month',
+    'da_rollup_supplier_month',
+    'da_rollup_supplier_cpv_month',
+    'da_rollup_authority_supplier_month',
+  ];
+  const ALL = [...TABLES, 'da_buyer_geography'];
+  const NO_PERIOD: AnalysisScope = {
+    grain: 'direct_acquisition',
+    buyerCounty: 'CJ',
+    cpvDivision: '45',
+  };
+  const SCOPE: AnalysisScope = { ...NO_PERIOD, from: '2025-01', to: '2025-12' };
+  type Source = ReturnType<typeof makeDaV3AnalysisSource>;
+  type Read = (s: Source, scope: AnalysisScope) => Promise<unknown>;
+  const ranked =
+    (dimension: string): Read =>
+    (s, scope) =>
+      s.breakdownFor(ROUTE, scope, GEN, dimension, 25, 'value');
+  const READS: readonly (readonly [string, Read])[] = [
+    ['the concentration', (s, scope) => s.concentrationFor(ROUTE, scope, GEN, 'value')],
+    ['suppliers ranked', ranked('supplier')],
+    ['buyers ranked', ranked('authority')],
+    ['localities ranked', ranked('buyerSiruta')],
+  ];
+  const totalsOf = (data: readonly string[]) =>
+    data.filter((text) => text.includes('as undated_value'));
+
+  it.each(READS)('%s: reads the totals from a monthly table', async (_label, read) => {
+    const { data } = await run((s) => read(s, SCOPE), { rollups: ALL });
+    const totals = totalsOf(data);
+    expect(totals).toHaveLength(1);
+    expect(totals[0]).toMatch(/"da_rollup_[a-z_]+" r/u);
+    expect(totals[0]).not.toContain('"da_purchases"');
+  });
+
+  it.each(READS.slice(0, 2))('%s: reads the suppliers from the purchases', async (_label, read) => {
+    const { data } = await run((s) => read(s, SCOPE), { rollups: ALL });
+    const rows = data.filter((text) => !text.includes('as undated_value'));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const text of rows) expect(text).toContain('"da_purchases"');
+  });
+
+  it.each([
+    ['without a period', NO_PERIOD, ALL],
+    ['from before the first served day', { ...SCOPE, from: '2017-12' }, ALL],
+    ['without a beginning', { ...NO_PERIOD, to: '2025-12' }, ALL],
+    ['with a value bound', { ...SCOPE, valueMin: 1000 }, ALL],
+    ['with one buyer', { ...SCOPE, authorityCui: '4305857' }, ALL],
+    ['with a region', { ...SCOPE, buyerRegion: 'Nord-Vest' }, ALL],
+    ['without the published places', SCOPE, TABLES],
+    [
+      'without the table of the scope',
+      SCOPE,
+      ALL.filter((name) => name !== 'da_rollup_county_cpv_month'),
+    ],
+  ] as const)('%s: reads the totals with the rows', async (_label, scope, rollups) => {
+    const { data } = await run((s) => s.concentrationFor(ROUTE, scope, GEN, 'value'), { rollups });
+    const totals = totalsOf(data);
+    expect(totals).toHaveLength(1);
+    expect(totals[0]).toContain('"da_purchases"');
+    expect(data.find((text) => text.includes('as supplier_count'))).toContain('"da_purchases"');
+  });
+});
+
 describe('a ranking by counted purchases (PROC-NZ8X)', () => {
   const YEAR: AnalysisScope = { ...AUTHORITY, year: 2025 };
   it.each([

@@ -830,6 +830,8 @@ describe('rollups answer exactly as the live rows', () => {
     // A buyer and a CPV filter together, unbounded: the authority x CPV table answers every
     // shape, and its zeroed row for this buyer and code (in an empty month) must add nothing.
     { authorityCui: '1000001', cpvDivision: '44' },
+    // One county with one category, in a period: part of each answer is read from a monthly table.
+    { buyerCounty: 'AB', cpvDivision: '44', from: '2024-03', to: '2025-06' },
   ];
 
   const DISTINCT = [
@@ -1133,7 +1135,7 @@ describe('rollups answer exactly as the live rows', () => {
       );
       expect(batteryRefusals()).toHaveLength(live.length);
       expect(refused.map(([index]) => index)).toEqual(expectedRefused);
-      expect(expectedRefused).toHaveLength(92);
+      expect(expectedRefused).toHaveLength(96);
       for (let index = 0; index < live.length; index += 1)
         expect({ index, answer: rolled[index] }).toEqual({ index, answer: live[index] });
       // Every rollup and the pinned geography were read, not just present (a rollup the login
@@ -1156,6 +1158,16 @@ describe('rollups answer exactly as the live rows', () => {
             text.includes('left(r.cpv8, 2) =')
         )
       ).toBe(true);
+      // One county with one category: no scope totals are read from the purchases.
+      expect(
+        statements.filter(
+          (text) =>
+            text.includes('"procurement_v3"."da_purchases"') &&
+            text.includes('as undated_value') &&
+            text.includes('t.county_code = $') &&
+            !text.includes('p.counted_value >= $')
+        )
+      ).toEqual([]);
       // The buyer's locality: every answer equals the live one, none fails, and the aggregates
       // read the buyer rollup joined to the pinned geography, never the purchases (only the
       // records page lists purchases).

@@ -639,6 +639,54 @@ const DIMENSION_KEY: Readonly<Record<string, RollupKey>> = {
   buyerSiruta: 'siruta',
 };
 
+/** Whether the scope holds a category, at any level. */
+const hasCategory = (scope: AnalysisScope): boolean =>
+  [scope.cpvDivision, scope.cpvGroup, scope.cpvClass, scope.cpvCategory, scope.cpvCode].some(
+    (code) => code !== undefined
+  );
+
+/** The first day of the scope's window; null when it has no beginning. */
+const windowStart = (scope: AnalysisScope): string | null =>
+  scope.year !== undefined
+    ? `${String(scope.year)}-01-01`
+    : scope.from !== undefined
+      ? `${scope.from}-01`
+      : null;
+
+/** What `isCountyCategory` may hold: one county, one category and a window. */
+const COUNTY_CATEGORY_FIELDS: ReadonlySet<string> = new Set([
+  'grain',
+  'buyerCounty',
+  'cpvDivision',
+  'cpvGroup',
+  'cpvClass',
+  'cpvCategory',
+  'cpvCode',
+  'year',
+  'from',
+  'to',
+]);
+
+/**
+ * One county with one category, in a period and with no other filter. The snapshot holds the
+ * published places and the period begins on the first served day or later: there the monthly tables
+ * and the purchases hold the same rows at the same places, so a part of the answer may come from
+ * either (owner, 2 Jan 2027).
+ */
+const isCountyCategory = (ctx: Ctx, scope: AnalysisScope): boolean => {
+  const start = windowStart(scope);
+  return (
+    ctx.rollups.has(BUYER_GEOGRAPHY) &&
+    scope.buyerCounty !== undefined &&
+    hasCategory(scope) &&
+    start !== null &&
+    start >= ctx.servedFrom &&
+    Object.entries(scope).every(
+      ([field, value]) => value === undefined || COUNTY_CATEGORY_FIELDS.has(field)
+    )
+  );
+};
+
 /**
  * The smallest rollup in this snapshot that covers the scope and the dimension,
  * or null (read live): value bounds have no rollup. A read that needs the locality uses
@@ -655,14 +703,7 @@ const chooseRollup = (
   if (scope.buyerSiruta !== undefined) needs.add('siruta');
   if (scope.authorityCui !== undefined) needs.add('authority');
   if (scope.supplierCui !== undefined) needs.add('supplier');
-  if (
-    scope.cpvDivision !== undefined ||
-    scope.cpvGroup !== undefined ||
-    scope.cpvClass !== undefined ||
-    scope.cpvCategory !== undefined ||
-    scope.cpvCode !== undefined
-  )
-    needs.add('cpv');
+  if (hasCategory(scope)) needs.add('cpv');
   if (scope.buyerRegion !== undefined || scope.buyerCounty !== undefined) needs.add('county');
   if (dimension !== undefined) {
     const key = DIMENSION_KEY[dimension];
@@ -738,14 +779,6 @@ const cpvPrefix = (f: Facts, exact: Sql, prefix: string, pointReads: boolean): S
     ? sql`${f.cpv} >= ${prefix} and ${exact}`
     : sql`${f.cpv} >= ${prefix} and ${f.cpv} < ${next} and ${exact}`;
 };
-
-/** The first day of the scope's window; null when it has no beginning. */
-const windowStart = (scope: AnalysisScope): string | null =>
-  scope.year !== undefined
-    ? `${String(scope.year)}-01-01`
-    : scope.from !== undefined
-      ? `${scope.from}-01`
-      : null;
 
 /** The scope's window over a date column (both bounds month-aligned). */
 const windowOn = (day: Sql, scope: AnalysisScope): { dated: Sql; bounded: boolean } => {
@@ -864,6 +897,20 @@ const compile = (
   });
 };
 
+/**
+ * The scope of a breakdown's or concentration's totals. They name no party, so they join none and
+ * need no rollup that holds the dimension: for one county with one category they come from the
+ * rollup that holds the scope, as the scope's own figures do.
+ */
+const compileTotals = (
+  ctx: Ctx,
+  scope: AnalysisScope,
+  dimension: string
+): Result<Compiled, ApiError> =>
+  isCountyCategory(ctx, scope) && chooseRollup(ctx, scope, dimension) === null
+    ? compile(ctx, scope)
+    : compile(ctx, scope, dimension, false, false, false);
+
 /** A scope of value bounds and at most a window (`grain` only picks the source; PROC-5AZG). */
 const isValueWindowOnly = (scope: AnalysisScope): boolean =>
   (scope.valueMin !== undefined || scope.valueMax !== undefined) &&
@@ -951,9 +998,7 @@ const withSupplierKeys = async (
 ): Promise<Ctx> => {
   const liveCategory =
     scope.authorityCui === undefined &&
-    [scope.cpvDivision, scope.cpvGroup, scope.cpvClass, scope.cpvCategory, scope.cpvCode].some(
-      (code) => code !== undefined
-    ) &&
+    hasCategory(scope) &&
     chooseRollup(ctx, scope, dimension) === null;
   if (
     (scope.buyerSiruta === undefined && !liveCategory) ||
@@ -1831,8 +1876,7 @@ export const makeDaV3AnalysisSource = (
           if (grouped.isErr()) return err(grouped.error);
           const { c, key } = grouped.value;
           const f = c.facts;
-          // The scope's totals name no party: compiled without the party joins.
-          const whole = compile(ctx, scope, dimension, false, false, false);
+          const whole = compileTotals(ctx, scope, dimension);
           if (whole.isErr()) return err(whole.error);
           const totals = await readStats(ctx, whole.value, scope);
           const { dated, where } = c;
@@ -1926,8 +1970,7 @@ export const makeDaV3AnalysisSource = (
           if (keyR.isErr()) return err(keyR.error);
           const { c } = keyR.value;
           const f = c.facts;
-          // The scope's totals never name a supplier: compiled without the supplier join.
-          const whole = compile(ctx, scope, 'supplier', false, false, false);
+          const whole = compileTotals(ctx, scope, 'supplier');
           if (whole.isErr()) return err(whole.error);
           const totals = await readStats(ctx, whole.value, scope);
           const { dated, where } = c;
