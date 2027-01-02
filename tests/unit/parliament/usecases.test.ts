@@ -137,7 +137,8 @@ describe('Parliament MCP scope', () => {
     expect(out.item).not.toHaveProperty('ballots');
     expect(out.item).not.toHaveProperty('outcome');
     expect(out.item).toMatchObject({ tally: { pentru: 275, impotriva: 0 } });
-    expect(out.summary).toContain('disagree');
+    expect(out.summary).toContain('official count disagrees with the recorded individual votes');
+    expect(out.summary).toContain('does not compare group subtotals');
     expect(out.summary).toContain('The counts alone do not say whether the motion carried');
   });
 
@@ -186,6 +187,8 @@ describe('Parliament MCP scope', () => {
       clientBaseUrl: 'https://example.test',
     }).find((t) => t.name === 'get_parliament_vote')!;
     const out = await vote.handler({ voteKey: 'senat:10-AB' });
+    expect(out.summary).not.toContain('official count disagrees');
+    expect(out.summary).not.toContain('group subtotals');
     expect(out).toMatchObject({
       ok: true,
       link: 'https://example.test/parlament/voturi/senat/senat%3A10-AB',

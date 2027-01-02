@@ -70,6 +70,8 @@ const intArg = (args: Record<string, unknown>, key: string, dflt: number): numbe
 const boolArg = (args: Record<string, unknown>, key: string): boolean => args[key] === true;
 const n = (x: number): string => String(x);
 const voteCount = (x: number | null): string => (x === null ? 'unreported' : String(x));
+const TALLY_MISMATCH =
+  'official count disagrees with the recorded individual votes for that choice. The flag does not compare group subtotals.';
 
 const chamberSource = (value: string | null): string | null => {
   if (value === null || !URL.canParse(value)) return null;
@@ -246,7 +248,7 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           groupBreakdown,
         },
         summary:
-          (vote.tallyMismatch ? 'Reported and recorded counts disagree. ' : '') +
+          (vote.tallyMismatch ? `At least one ${TALLY_MISMATCH} ` : '') +
           (groupBreakdown.length === 0
             ? 'No group breakdown was returned. '
             : 'Group counts cover public positions with an unambiguous group attribution. ') +
@@ -347,6 +349,9 @@ export const makeParliamentMcpTools = (deps: ParliamentMcpDeps): readonly Kernel
           }),
         items: examples.map((v) => ({ ...v, link: voteLink({ chamber, voteKey: v.voteKey }) })),
         meta: {
+          ...(item.excluded.tallyMismatch > 0 && {
+            tallyMismatch: `In each vote excluded for a tally mismatch, at least one ${TALLY_MISMATCH}`,
+          }),
           method:
             'Each public roll call counts once. For or against must lead all four recorded choices outright for both groups. Abstention and non-vote leads have no direction.',
           coverage:

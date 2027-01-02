@@ -241,6 +241,42 @@ describe('parliamentary groups on the same recorded divisions', () => {
     }
   );
 
+  it('explains only flagged tallies without changing the denominator or inventing a group error', async () => {
+    const rows = [{ ...vote(1, alpha, delta), tallyMismatch: true }];
+    const repo = { comparisonDivisions: async () => ok(rows) } as Pick<
+      ParliamentRepo,
+      'comparisonDivisions'
+    >;
+    const tool = makeParliamentMcpTools({
+      repo: repo as ParliamentRepo,
+      meili: null,
+      clientBaseUrl: 'https://fixture.invalid',
+    }).find((t) => t.name === 'compare_parliament_groups')!;
+    const flagged = await tool.handler(query);
+    expect(flagged).toMatchObject({
+      item: { comparable: 0, samePercent: null, excluded: { tallyMismatch: 1 } },
+      meta: {
+        tallyMismatch: expect.stringContaining(
+          'official count disagrees with the recorded individual votes'
+        ),
+      },
+    });
+    expect(flagged.meta?.['tallyMismatch']).toContain('does not compare group subtotals');
+    expect(flagged.meta?.['tallyMismatch']).toContain('excluded for a tally mismatch');
+    rows.push(vote(2, alpha, delta));
+    const mixed = await tool.handler(query);
+    expect(mixed.item).toMatchObject({ comparable: 1, samePercent: '0.00', opposite: 1 });
+    expect(mixed.meta).toHaveProperty('tallyMismatch');
+    rows.shift();
+    const clear = await tool.handler(query);
+    expect(clear.meta).not.toHaveProperty('tallyMismatch');
+    expect(clear.item).toMatchObject({
+      comparable: 1,
+      samePercent: '0.00',
+      excluded: { tallyMismatch: 0 },
+    });
+  });
+
   it('links the first exclusion even when no division qualified', async () => {
     const repo = { comparisonDivisions: async () => ok([vote(9, alpha)]) } as Pick<
       ParliamentRepo,
@@ -251,7 +287,9 @@ describe('parliamentary groups on the same recorded divisions', () => {
       meili: null,
       clientBaseUrl: 'https://fixture.invalid',
     }).find((t) => t.name === 'compare_parliament_groups');
-    expect(await tool?.handler(query)).toMatchObject({
+    const result = await tool?.handler(query);
+    expect(result?.meta).not.toHaveProperty('tallyMismatch');
+    expect(result).toMatchObject({
       ok: true,
       item: { samePercent: null, firstExcluded: { voteKey: 'cdep:9', reason: 'missingGroup' } },
       link: 'https://fixture.invalid/parlament/voturi/camera/cdep%3A9',
