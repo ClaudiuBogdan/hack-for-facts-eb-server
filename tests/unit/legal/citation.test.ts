@@ -77,8 +77,26 @@ describe('parseCitation — identifier router', () => {
     'Legea 1. 234/2020',
     'Legea 1 . 234/2020',
     'Legea 1 234/2020',
+    'Legea 1,234/2020',
+    'Legea 12,345/2020',
+    'Legea 0.500/2020',
   ])('does not take the end of a longer number for the number: %s', (q) => {
     expect(parseCitation(q)).toBeNull();
+    expect(parseExactCitation(q)).toBeNull();
+  });
+
+  // "nr." separates: a year or an article before it is no part of the number
+  it.each([
+    ['Legea bugetului de stat pe anul 2024 nr. 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului pe 2024 nr 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pe anul 2024 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pe anul 2024  nr. 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pe anul 2024\u00a0nr. 421/2023', 'lege', '421', 2023],
+    ['Legea bugetului de stat pentru anul 2024, nr. 421/2023', 'lege', '421', 2023],
+    ['Hotărârea Camerei Deputaților din 2019 nr. 46/2019', 'hotarare', '46', 2019],
+    ['Ordinul ministrului finanțelor art. 5 nr. 1/2020', 'ordin', '1', 2020],
+  ])('reads the number in a title that holds another number before it: %s', (q, type, no, year) => {
+    expect(parseCitation(q)).toMatchObject({ actType: type, actNumber: no, actYear: year });
     expect(parseExactCitation(q)).toBeNull();
   });
 
@@ -105,6 +123,8 @@ describe('parseExactCitation (I-21)', () => {
     ['Legea nr . 227/2015', 'lege', '227', 2015],
     ['L. 227/2015', 'lege', '227', 2015],
     ['Legea nr. 227/2015?', 'lege', '227', 2015],
+    ['Legea nr. 227/2015 ?!', 'lege', '227', 2015],
+    ['Legea nr. 227/2015...', 'lege', '227', 2015],
     ['O.U.G. nr. 57/2019', 'oug', '57', 2019],
     ['O. G. 2/2001', 'og', '2', 2001],
     ['H.G. 1/2016', 'hotarare', '1', 2016],
@@ -135,6 +155,8 @@ describe('parseExactCitation (I-21)', () => {
     'ordinul ministrului finanțelor nr. 1/2020',
     'legea 227/2015 și legea 95/2006',
     'legea 227/2015 art. 5',
+    'legea 227/2015 ... art',
+    'legea 227/2015 . .',
     'legea 3.99/2015',
     'cota de tva 19/2020',
     'art. 5 din legea 227/2015',
