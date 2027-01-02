@@ -186,7 +186,14 @@ const rankingLink = (base: string, q: EntityRankingQuery): string | undefined =>
     sortOrder: q.ascending === true ? 'asc' : 'desc',
     pageSize: n(q.limit),
   });
-  return `${base}/public-institutions?${query.toString().replaceAll('+', '%20')}`;
+  // Keep the full period and filters. Colons and commas are safe in a query
+  // value. Leave URL delimiters, quotes and Markdown punctuation escaped.
+  const search = query
+    .toString()
+    .replaceAll('+', '%20')
+    .replaceAll('%3A', ':')
+    .replaceAll('%2C', ',');
+  return `${base}/public-institutions?${search}`;
 };
 
 /** Build a fact FilterInput from the pruning-triple + optional entity scope. */

@@ -101,6 +101,46 @@ describe('budget MCP financial results', () => {
     expect(result.summary).toContain(`Example = ${amount} ${unit}.`);
   });
 
+  it('keeps an exact annual ranking address even with punctuation in a region', async () => {
+    const regions = ['Șes + Vale & Deal, Iași: 2% #? / ()', 'A%3AB%2CC "q" [x] =y'];
+    const result = await call({ rankEntities: async () => ok([]) }, 'rank_budget_entities', {
+      year: 2024,
+      regions,
+      countyCodes: ['BV'],
+      normalization: 'PER_CAPITA',
+      excludeEntityCuis: ['8300122'],
+      isTerritorialExecutive: true,
+      minPopulation: 4100,
+      maxPopulation: 7185,
+      excludeTransfers: false,
+    });
+    const url = new URL(result.link!);
+    expect(url.hash).toBe('');
+    expect([...url.searchParams.keys()]).toEqual(['filter', 'sortBy', 'sortOrder', 'pageSize']);
+    expect(url.searchParams.get('sortBy')).toBe('per_capita_amount');
+    expect(url.searchParams.get('sortOrder')).toBe('desc');
+    expect(url.searchParams.get('pageSize')).toBe('20');
+    expect(url.searchParams.get('filter')).toBe(
+      JSON.stringify({
+        report_period: { type: 'YEAR', selection: { dates: ['2024'] } },
+        report_type: 'Executie bugetara detaliata',
+        account_category: 'ch',
+        currency: 'RON',
+        inflation_adjusted: false,
+        normalization: 'per_capita',
+        county_codes: ['BV'],
+        regions,
+        is_territorial_executive: true,
+        min_population: 4100,
+        max_population: 7185,
+        exclude: { entity_cuis: ['8300122'] },
+      })
+    );
+    expect(result.link).toContain('%22type%22:%22YEAR%22,');
+    expect(result.link).toContain('A%253AB%252CC%20%5C%22q%5C%22%20%5Bx%5D%20%3Dy');
+    expect(result.link).not.toMatch(/["'<>[\]{}+()\s]/u);
+  });
+
   it.each([
     ['Database', 'INTERNAL_SERVER_ERROR', 'Internal server error'],
     ['Upstream', 'BAD_GATEWAY', 'Upstream service failed'],

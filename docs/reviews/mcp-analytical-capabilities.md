@@ -21,6 +21,7 @@ A comparison needs a common population, reporting period, unit and counting rule
 - The rank is one plus the number strictly above the target. Ties use unrounded values and include the target. The median weights each eligible authority once. A missing or nonpositive population cannot enter the denominator. A reported zero with eligible population can.
 - `targetSourceMonths` describes only contributors to the target. The amounts have no certified cutoff. The operation does not check the other authorities' reporting months or establish comparable full years. Higher spending alone cannot establish service quality or efficiency.
 - An absent target has no position. The result gives no individual exclusion reason. Use the institution link for the reported figure. The list link is related navigation. Neither page certifies the derived rank.
+- The ranking link preserves the period, filters, sort field, direction and page size. Within the encoded filter, commas and colons can appear literally. Keep the whole returned address, including encoded quotes. An address missing a quote can open an unfiltered list or fail to load.
 
 In the [bilingual synthetic example](../../tests/fixtures/mcp-eval/expense-benchmark.json), three authorities occupy position 112 among 238. The unweighted median is 2,440.005 RON per inhabitant. A lookup outside the selected region gives an unavailable position and retains the region's own median. Run `pnpm exec vitest run tests/unit/budget/expense-benchmark.test.ts tests/unit/agent/tool-turn.test.ts` to replay both examples.
 
