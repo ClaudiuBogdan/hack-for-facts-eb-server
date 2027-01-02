@@ -148,9 +148,14 @@ export const composeV2OutlineKeyed = (
 ): { readonly key: string; readonly entry: LegalOutlineEntry }[] => {
   const keyed: { key: string; entry: LegalOutlineEntry }[] = [];
   for (const { unit, namespace, offset } of placeComponents(units, (u) => u.textLength)) {
+    // Only the span of a provision is looked up; most blocks are table cells.
+    const spans = new Set(
+      unit.provisions.map((p) => `${String(p.charStart)}:${String(p.charEnd)}`)
+    );
     const bySpan = new Map<string, V2BlockRef[]>();
     for (const block of unit.blocks) {
       const key = `${String(block.span[0])}:${String(block.span[1])}`;
+      if (!spans.has(key)) continue;
       const list = bySpan.get(key);
       if (list === undefined) bySpan.set(key, [block]);
       else list.push(block);

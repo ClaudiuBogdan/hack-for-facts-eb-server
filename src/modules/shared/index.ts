@@ -616,6 +616,7 @@ export { foldDiacritics, foldedPattern } from './shell/repo/fold.js';
  */
 export { servableDocumentRowSql } from './shell/repo/document-privacy.js';
 export { makeSitemapGuards } from './shell/sitemap/guards.js';
+export { inPieces } from './shell/sitemap/pieces.js';
 export {
   makeSitemapStore,
   type SitemapGuards,
