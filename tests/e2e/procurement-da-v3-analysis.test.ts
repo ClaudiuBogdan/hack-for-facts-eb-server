@@ -1028,6 +1028,8 @@ describe('rollups answer exactly as the live rows', () => {
     // A locality with its own county, and with a region it is not in (no rows).
     { buyerSiruta: '777', buyerCounty: 'AB' },
     { buyerSiruta: '777', buyerRegion: 'Vest' },
+    // Localities ranked in one county with one category, in a period.
+    { buyerCounty: 'AB', cpvDivision: '44', from: '2024-03', to: '2025-06' },
     // Localities ranked under a buyer, alone and with a county.
     { authorityCui: '1000001' },
     { buyerCounty: 'AB', authorityCui: '1000002' },
@@ -1155,6 +1157,7 @@ describe('rollups answer exactly as the live rows', () => {
         statements.some(
           (text) =>
             text.includes('"procurement_v3"."da_rollup_authority_cpv_month"') &&
+            text.includes('r.authority_cui = $') &&
             text.includes('left(r.cpv8, 2) =')
         )
       ).toBe(true);
@@ -1189,6 +1192,7 @@ describe('rollups answer exactly as the live rows', () => {
       );
       expect(joined.some((text) => text.includes('g.territorial_siruta_code as key'))).toBe(true);
       expect(joined.some((text) => text.includes('g.territorial_siruta_code = $'))).toBe(true);
+      expect(joined.some((text) => text.includes('da_rollup_authority_cpv_month'))).toBe(true);
       // Besides the records page's rows, only the publication's quality measurement (meta, read once
       // per publication) may read the purchases.
       expect(
@@ -2150,9 +2154,12 @@ describe('rollups answer exactly as the live rows', () => {
       for (const text of statements) expect(text).toContain(PLACE);
       statements.length = 0;
       expect(await answers(byIds)).toEqual(placed);
-      // The suppliers' reads name no place.
-      for (const text of statements.filter((text) => text.includes('s.fiscal_code_clean')))
+      // Only the suppliers are read from the purchases, and those reads name no place.
+      expect(statements.length).toBeGreaterThan(0);
+      for (const text of statements) {
+        expect(text).toContain('s.fiscal_code_clean');
         expect(text).not.toContain(PLACE);
+      }
       // Two public suppliers and the withheld one: a real answer, not an empty one.
       expect(placed[0]).toMatchObject({ supplierCount: 3 });
 

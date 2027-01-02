@@ -410,6 +410,16 @@ const LOCALITY_ROLLUP: ChosenRollup = {
 };
 
 /**
+ * One county with one category, by buyer or by locality: the buyer × CPV rollup with the buyer's
+ * place from the pinned geography, as `LOCALITY_ROLLUP` (`isCountyCategory` only).
+ */
+const COUNTY_CATEGORY_ROLLUP: ChosenRollup = {
+  table: 'da_rollup_authority_cpv_month',
+  keys: ['authority', 'cpv', 'county', 'siruta'],
+  geo: true,
+};
+
+/**
  * One way of reading the facts. The live form counts purchase rows; a rollup
  * form sums the measures of pre-aggregated rows. Every aggregate a read emits
  * goes through these, so one compiler serves both and they cannot drift.
@@ -696,7 +706,9 @@ const isCountyCategory = (ctx: Ctx, scope: AnalysisScope): boolean => {
  * The smallest rollup in this snapshot that covers the scope and the dimension,
  * or null (read live): value bounds have no rollup. A read that needs the locality uses
  * `LOCALITY_ROLLUP` when the buyer rollup and the pinned geography are both readable and it
- * needs nothing beyond a buyer code, a county or region, and the locality; otherwise it is live.
+ * needs nothing beyond a buyer code, a county or region, and the locality; otherwise it is live. One
+ * county with one category, in a period, is also answered by buyer and by locality, from
+ * `COUNTY_CATEGORY_ROLLUP`.
  */
 const chooseRollup = (
   ctx: Ctx,
@@ -715,17 +727,14 @@ const chooseRollup = (
     if (key === undefined) return null;
     needs.add(key);
   }
-  if (needs.has('siruta'))
-    return ctx.rollups.has(LOCALITY_ROLLUP.table) &&
-      ctx.rollups.has(BUYER_GEOGRAPHY) &&
-      [...needs].every((key) => LOCALITY_ROLLUP.keys.includes(key))
-      ? LOCALITY_ROLLUP
-      : null;
+  const holds = (rollup: Pick<ChosenRollup, 'table' | 'keys'>): boolean =>
+    ctx.rollups.has(rollup.table) && [...needs].every((key) => rollup.keys.includes(key));
+  const placed =
+    ctx.rollups.has(BUYER_GEOGRAPHY) && holds(LOCALITY_ROLLUP) ? LOCALITY_ROLLUP : null;
+  const own = needs.has('siruta') ? placed : (DA_V3_ROLLUPS.find(holds) ?? null);
   return (
-    DA_V3_ROLLUPS.find(
-      (rollup) =>
-        ctx.rollups.has(rollup.table) && [...needs].every((key) => rollup.keys.includes(key))
-    ) ?? null
+    own ??
+    (isCountyCategory(ctx, scope) && holds(COUNTY_CATEGORY_ROLLUP) ? COUNTY_CATEGORY_ROLLUP : null)
   );
 };
 

@@ -658,14 +658,7 @@ describe('the buyer locality, through the authority rollup and the pinned geogra
   it('reads a locality crossed with a CPV or a supplier live', async () => {
     const byCpv = await run(
       (s) =>
-        s.breakdownFor(
-          ROUTE,
-          { ...COUNTY_YEAR, cpvDivision: '45' },
-          GEN,
-          'buyerSiruta',
-          25,
-          'value'
-        ),
+        s.breakdownFor(ROUTE, { ...LOCALITY, cpvDivision: '45' }, GEN, 'authority', 25, 'value'),
       { rollups: ALL }
     );
     expect(tablesOf(byCpv.data)).toContain('da_purchases');
@@ -744,9 +737,9 @@ describe('one county with one category, in a period', () => {
     ['with a region', { ...SCOPE, buyerRegion: 'Nord-Vest' }, ALL],
     ['without the published places', SCOPE, TABLES],
     [
-      'without the table of the scope',
+      'without a table that holds the scope',
       SCOPE,
-      ALL.filter((name) => name !== 'da_rollup_county_cpv_month'),
+      ALL.filter((name) => !/_(?:county|authority)_cpv_month$/u.test(name)),
     ],
   ] as const)('%s: reads the totals with the rows', async (_label, scope, rollups) => {
     const { data } = await run((s) => s.concentrationFor(ROUTE, scope, GEN, 'value'), { rollups });
@@ -754,6 +747,54 @@ describe('one county with one category, in a period', () => {
     expect(totals).toHaveLength(1);
     expect(totals[0]).toContain('"da_purchases"');
     expect(data.find((text) => text.includes('as supplier_count'))).toContain('"da_purchases"');
+  });
+
+  const PLACED_ROLLUP = '"da_rollup_authority_cpv_month" r';
+  const byRank: readonly (readonly [string, Read, string])[] = [
+    ['buyers ranked', ranked('authority'), 'r.authority_cui as key'],
+    ['localities ranked', ranked('buyerSiruta'), 'g.territorial_siruta_code as key'],
+    [
+      'buyers counted',
+      (s, scope) => s.distinctSeriesFor(ROUTE, scope, GEN, 'authority', 'year', false),
+      'count(distinct r.authority_cui)',
+    ],
+  ];
+
+  it.each(byRank)(
+    "%s: reads the buyer's monthly table and the published places, never the purchases",
+    async (_label, read, key) => {
+      const { data } = await run((s) => read(s, SCOPE), { rollups: ALL });
+      expect(data.length).toBeGreaterThan(0);
+      for (const text of data) {
+        expect(text).toContain(PLACED_ROLLUP);
+        expect(text).toContain('"da_buyer_geography" g on g.authority_cui = r.authority_cui');
+        expect(text).toContain('g.county_code = $');
+        expect(text).not.toContain('"da_purchases"');
+      }
+      expect(data.some((text) => text.includes(key))).toBe(true);
+    }
+  );
+
+  it.each(
+    byRank.flatMap(([label, read]) =>
+      (
+        [
+          ['without a period', NO_PERIOD, ALL],
+          ['with a value bound', { ...SCOPE, valueMin: 1000 }, ALL],
+          ['with a region', { ...SCOPE, buyerRegion: 'Nord-Vest' }, ALL],
+          ['without the published places', SCOPE, TABLES],
+          [
+            'without the table',
+            SCOPE,
+            ALL.filter((name) => name !== 'da_rollup_authority_cpv_month'),
+          ],
+        ] as const
+      ).map(([what, scope, rollups]) => [`${label} ${what}`, read, scope, rollups] as const)
+    )
+  )('%s: reads the purchases', async (_label, read, scope, rollups) => {
+    const { data } = await run((s) => read(s, scope), { rollups });
+    expect(data.some((text) => text.includes('"da_purchases"'))).toBe(true);
+    expect(data.join('\n')).not.toContain(PLACED_ROLLUP);
   });
 
   const KEYS = [
