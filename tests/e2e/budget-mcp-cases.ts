@@ -26,6 +26,36 @@ const tool = (db: Kysely<ProdDatabase>, name: string) =>
 const detailed = 'Executie bugetara detaliata';
 const institution = { entityCui: '831011', year: 2025 };
 
+const populationTool = (db: Kysely<ProdDatabase>) => {
+  // The fixture is already one transaction, rolled back after this case.
+  const repo = makeNativeBudgetRepo({
+    db,
+    factors: { yearly: async () => ok(new Map()) },
+    population: {
+      withSnapshot: async (run) =>
+        run({
+          trx: db,
+          cells: (ids, years) => readCuratedPopulation(db, ids, years),
+        }),
+    },
+  });
+  return makeBudgetMcpTools({
+    repo,
+    discovery: makeBudgetDiscoveryRepo(db, noNaturalPersonForms),
+    clientBaseUrl: 'https://fixture.invalid',
+  }).find((t) => t.name === 'get_budget_timeseries')!;
+};
+
+const setSourcePopulation = async (db: Kysely<ProdDatabase>) => {
+  await sql`update core.population_annual set population=case applied_year when 2023 then 100 else 80 end,
+       calculation='SOURCE',reference_year=applied_year,source_code='INS_TEMPO_POP107D',
+       source_url='https://fixture.invalid/population',source_sha256=repeat('a',64),
+       publication_status='DEFINITIVE',source_locator='{}'::jsonb
+       where territory_id=(select territory_id from core.public_entities where cui='111')`.execute(
+    db
+  );
+};
+
 export function registerBudgetMcpCases(
   it: (name: string, run: () => Promise<void>) => void,
   fixture: Fixture,
@@ -391,25 +421,166 @@ export function registerBudgetMcpCases(
       }
     }));
 
-  it('uses the executive’s published annual cells and withholds a carried change', async () =>
+  it('distinguishes reconciled observations from verified annual coverage', async () =>
     fixture(async (db) => {
-      // The fixture is already one transaction, rolled back after this case.
-      const repo = makeNativeBudgetRepo({
-        db,
-        factors: { yearly: async () => ok(new Map()) },
-        population: {
-          withSnapshot: async (run) =>
-            run({
-              trx: db,
-              cells: (ids, years) => readCuratedPopulation(db, ids, years),
-            }),
+      const series = populationTool(db);
+      const query = { cui: '111', yearFrom: 2023, yearTo: 2024 };
+      const read = () => series.handler({ ...query, explainPopulationChange: true });
+      await setSourcePopulation(db);
+      await sql`delete from budget.execution_line_items where entity_cui='111' and reporting_year in (2023,2024)`.execute(
+        db
+      );
+      await sql`insert into budget.reports
+        (report_id,entity_cui,report_type,main_creditor_cui,reporting_year,reporting_period,budget_sector_id)
+        select 'pair-'||y||'-'||m,'111',${detailed},'111',y,lpad(m::text,2,'0'),2
+        from (values (2023),(2024)) years(y) cross join generate_series(1,12) months(m)`.execute(
+        db
+      );
+      await sql`insert into budget.execution_line_items
+          (report_id,line_key,line_order,reporting_year,reporting_month,entity_cui,report_type,main_creditor_cui,
+           budget_sector_id,account_category,functional_code,economic_code,ytd_amount,monthly_amount,
+           is_monthly,is_quarterly,is_yearly,quarter)
+        select 'pair-'||y||'-'||m,'line',1,y,m,'111',${detailed},'111',2,'ch','65','10',
+          m*amount,amount,true,false,m=12,(m+2)/3
+        from (values (2023,100),(2024,110)) years(y,amount) cross join generate_series(1,12) months(m)`.execute(
+        db
+      );
+      const refresh = async () => {
+        await sql`refresh materialized view budget.mv_execution_reported_monthly`.execute(db);
+        await sql`refresh materialized view budget.mv_execution_reported_annual`.execute(db);
+      };
+      await refresh();
+      const observed = await read();
+      const unknown = {
+        components: null,
+        reason: 'reporting_endpoints_not_aligned',
+        periodEvidence: 'source_month_unverified',
+      };
+      expect(observed.meta?.['populationChange']).toMatchObject({
+        ...unknown,
+        reportedArithmetic: {
+          expenseChangeRon: '120',
+          populationTermRon: '-285.00',
+          perInhabitantTermRon: '405.00',
         },
       });
-      const series = makeBudgetMcpTools({
-        repo,
-        discovery: makeBudgetDiscoveryRepo(db, noNaturalPersonForms),
-        clientBaseUrl: 'https://fixture.invalid',
-      }).find((t) => t.name === 'get_budget_timeseries')!;
+      expect(observed.items).toHaveLength(2);
+      for (const point of observed.items ?? []) {
+        expect(point).toMatchObject({
+          annualEvidence: { status: 'unknown', reason: 'no_matching_periods' },
+        });
+        expect(point).not.toHaveProperty('monthlyReconciled');
+      }
+      expect(observed.summary).toContain('unverified');
+      expect((await series.handler(query)).meta).not.toHaveProperty('populationChange');
+      await sql`savepoint reconciled`.execute(db);
+      const withheld = async (label = 'unconfirmed endpoints') => {
+        const response = await read();
+        expect(response.items, label).toMatchObject(
+          [2023, 2024].map(() => ({
+            annualEvidence: { status: 'unknown', reason: 'no_matching_periods' },
+          }))
+        );
+        expect(response.meta?.['populationChange'], label).toEqual(unknown);
+        await sql`rollback to savepoint reconciled`.execute(db);
+      };
+      for (const perturb of [
+        sql`delete from budget.reports where report_id='pair-2024-2'`,
+        sql`update budget.reports set reporting_period='03' where report_id='pair-2024-2'`,
+        sql`update budget.reports set main_creditor_cui=null where report_id='pair-2023-6'`,
+        sql`update budget.reports set main_creditor_cui='222' where report_id='pair-2024-5'`,
+        sql`update budget.reports set budget_sector_id=null where report_id='pair-2024-5'`,
+        sql`update budget.reports set budget_sector_id=3 where report_id like 'pair-2024-%'`,
+      ]) {
+        await perturb.execute(db);
+        await withheld();
+      }
+      // Every header and line agrees within each year. The two sectors still differ.
+      await sql`update budget.reports set budget_sector_id=3 where report_id like 'pair-2024-%'`.execute(
+        db
+      );
+      await sql`update budget.execution_line_items set budget_sector_id=3 where report_id like 'pair-2024-%'`.execute(
+        db
+      );
+      await refresh();
+      await withheld('changed sector across years');
+      // Even if each year separately reconciles, different creditor scopes are not compared.
+      await sql`update budget.reports set main_creditor_cui='222' where report_id like 'pair-2024-%'`.execute(
+        db
+      );
+      await sql`update budget.execution_line_items set main_creditor_cui='222' where report_id like 'pair-2024-%'`.execute(
+        db
+      );
+      await refresh();
+      await withheld();
+      await sql`update budget.execution_line_items set monthly_amount=110.01 where report_id='pair-2024-7'`.execute(
+        db
+      );
+      await refresh();
+      await withheld();
+      // An income-only July is zero in the expense summary. It cannot certify a July expense.
+      await sql`update budget.execution_line_items set account_category='vn' where report_id='pair-2024-7'`.execute(
+        db
+      );
+      await sql`update budget.execution_line_items set monthly_amount=220 where report_id='pair-2024-8'`.execute(
+        db
+      );
+      await refresh();
+      await withheld('income only');
+      // These discrepancies are invisible in aggregate summaries.
+      for (const [label, change] of [
+        [
+          'sector',
+          sql`update budget.execution_line_items set budget_sector_id=3 where report_id='pair-2024-7'`,
+        ],
+        [
+          'orphan',
+          sql`update budget.execution_line_items set report_id='missing' where report_id='pair-2023-7'`,
+        ],
+        [
+          'early',
+          sql`update budget.execution_line_items set is_yearly=(reporting_month=11),ytd_amount=1320 where report_id like 'pair-2024-%'`,
+        ],
+      ] as const) {
+        await change.execute(db);
+        await refresh();
+        await withheld(label);
+      }
+      // Eleven observations can add up to the full annual number.
+      await sql`delete from budget.execution_line_items where report_id='pair-2024-7'`.execute(db);
+      await sql`update budget.execution_line_items set monthly_amount=220 where report_id='pair-2024-8'`.execute(
+        db
+      );
+      await refresh();
+      await withheld();
+      // Unlike an income-only report, zero and negative movements have expense lines.
+      for (const july of [0, -15]) {
+        await sql`update budget.execution_line_items set monthly_amount=case reporting_month
+          when 7 then ${july}::numeric else 220 - ${july}::numeric end
+          where report_id in ('pair-2024-7','pair-2024-8')`.execute(db);
+        await refresh();
+        expect((await read()).meta).toEqual(observed.meta);
+        await sql`rollback to savepoint reconciled`.execute(db);
+      }
+      await sql`update budget.execution_line_items set monthly_amount=0,ytd_amount=0 where report_id like 'pair-2024-%'`.execute(
+        db
+      );
+      await refresh();
+      expect((await read()).meta?.['populationChange']).toMatchObject({
+        ...unknown,
+        reportedArithmetic: {
+          expenseChangeRon: '-1200',
+          populationTermRon: '-120.00',
+          perInhabitantTermRon: '-1080.00',
+        },
+      });
+      await sql`rollback to savepoint reconciled`.execute(db);
+      expect((await read()).meta).toEqual(observed.meta);
+    }));
+
+  it('uses the executive’s published annual cells and withholds a carried change', async () =>
+    fixture(async (db) => {
+      const series = populationTool(db);
       const read = () =>
         series.handler({ cui: '111', yearFrom: 2023, yearTo: 2024, explainPopulationChange: true });
       await sql`create table budget.scope_periods_execution_both
@@ -447,13 +618,7 @@ export function registerBudgetMcpCases(
         components: null,
         reason: 'population_basis_not_aligned',
       });
-      await sql`update core.population_annual set population=case applied_year when 2023 then 100 else 80 end,
-       calculation='SOURCE',reference_year=applied_year,source_code='INS_TEMPO_POP107D',
-       source_url='https://fixture.invalid/population',source_sha256=repeat('a',64),
-       publication_status='DEFINITIVE',source_locator='{}'::jsonb
-       where territory_id=(select territory_id from core.public_entities where cui='111')`.execute(
-        db
-      );
+      await setSourcePopulation(db);
       expect((await read()).meta?.['populationChange']).toMatchObject({
         changeInPersons: '-20',
         components: { populationRon: '-225.00', perInhabitantRon: '225.00' },

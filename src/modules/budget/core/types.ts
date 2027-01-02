@@ -181,6 +181,8 @@ export interface AppliedPopulation {
 export interface BudgetSeriesPoint {
   readonly appliedPopulation?: AppliedPopulation | null;
   readonly annualEvidence?: AnnualEvidence;
+  /** Monthly expenses equal the reported annual total. Says nothing about complete coverage. */
+  readonly monthlyReconciled?: true;
   readonly period: BudgetPeriod;
   readonly periodLabel: string; // 'YYYY' | 'YYYY-MM' | 'YYYY-Qn'
   readonly amount: Money; // normalized when requested

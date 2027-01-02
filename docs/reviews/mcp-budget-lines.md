@@ -95,6 +95,12 @@ When available, `annualEvidence.reason` gives the first failed inventory check. 
 
 With `explainPopulationChange: true`, a withheld split can also return `meta.populationChange.periodEvidence`. `source_month_unverified` leaves the comparison open. `mixed_months_within_year` identifies different sector cutoffs in at least one year. `different_months_between_years` requires two known, unequal cutoffs. The reported totals remain available.
 
+If both years have `no_matching_periods`, `components` stays null. An optional `reportedArithmetic` can still explain the **two recorded totals**. Use `expenseChangeRon`, `populationTermRon` and `perInhabitantTermRon` together with `caution`. Each term is an amount in nominal lei. A negative term offsets an increase. The calculation does not prove complete years, equal coverage or causes.
+
+This case adds one read in the existing snapshot. Both population counts must be direct, final observations from their respective years. Each month needs one matching detailed report, expense lines and monthly summary. Their identifiers, sector, creditor, month and amounts are checked at the grain available in each source. The monthly amounts must add up to the December expense lines and annual summary. Both years need the same single creditor and sector. An expense line of zero counts. A report containing income alone cannot establish zero expenditure.
+
+A missing check leaves the ordinary evidence unchanged. A failed database read returns an error. The links open the selected years. They cannot establish the calculation.
+
 The report inventory and amounts are read in one SQL statement. The inventory must have one build and match the contributing creditors. The annual view has no per-row refresh stamp. Matching keys do not prove that the view and inventory were refreshed together, that every sector filed, or that a December report covers all obligations. Monthly and quarterly values are movements. Their latest observed dates offer a separate check.
 
 When a summary shows 31 lei and the reports reach June, the figure may still reflect an earlier refresh. A safe answer is “Sinteza anuală arată 31 de lei. Raportările ajung până în iunie. Nu știm dacă suma include și luna iunie.”

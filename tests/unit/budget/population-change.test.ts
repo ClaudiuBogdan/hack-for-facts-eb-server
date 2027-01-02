@@ -108,6 +108,86 @@ describe('reported annual expense change', () => {
   });
 });
 
+const unmatched = { status: 'unknown', reason: 'no_matching_periods' } as const;
+const reported = (year: number, amount: string, persons: string): BudgetSeriesPoint => ({
+  ...yearPoint(year, amount, persons),
+  annualEvidence: unmatched,
+  monthlyReconciled: true,
+});
+const reportedFrom = reported(2023, '15000', '1000'),
+  reportedTo = reported(2024, '16400', '1100');
+const strictOnly = {
+  components: null,
+  reason: 'reporting_endpoints_not_aligned',
+  periodEvidence: 'source_month_unverified',
+};
+
+describe('reported-only arithmetic', () => {
+  it('adds a separate result and leaves the strict result unavailable', () => {
+    expect(split([reportedFrom, reportedTo])).toStrictEqual({
+      ...strictOnly,
+      reportedArithmetic: {
+        method: 'symmetric_midpoint',
+        fromYear: 2023,
+        toYear: 2024,
+        expenseChangeRon: '1400',
+        populationTermRon: '1495.45',
+        perInhabitantTermRon: '-95.45',
+        caution: expect.stringContaining('Complete years'),
+      },
+    });
+  });
+
+  it('keeps the rounding remainder in the per-inhabitant term', () => {
+    expect(split([reported(2023, '0.0300', '1'), reported(2024, '0', '2')])).toMatchObject({
+      reportedArithmetic: {
+        expenseChangeRon: '-0.03',
+        populationTermRon: '0.02',
+        perInhabitantTermRon: '-0.05',
+      },
+    });
+  });
+
+  it('requires the proof and the exact unknown reason at both endpoints', () => {
+    const unprovenFrom = { ...yearPoint(2023, '15000', '1000'), annualEvidence: unmatched };
+    const unprovenTo = { ...yearPoint(2024, '16400', '1100'), annualEvidence: unmatched };
+    expect(split([unprovenFrom, reportedTo])).toStrictEqual(strictOnly);
+    expect(split([reportedFrom, unprovenTo])).toStrictEqual(strictOnly);
+    for (const annualEvidence of [
+      { status: 'unknown' },
+      { status: 'unknown', reason: 'creditor_scope_mismatch' },
+      { status: 'needs_review', reason: 'no_matching_periods' },
+      from.annualEvidence,
+    ] as const) {
+      expect(split([{ ...reportedFrom, annualEvidence }, reportedTo])).toStrictEqual(strictOnly);
+      expect(split([reportedFrom, { ...reportedTo, annualEvidence }])).toStrictEqual(strictOnly);
+    }
+  });
+
+  it('omits the result when population or amount checks fail', () => {
+    const population = yearPoint(2024, '16400', '1100').appliedPopulation;
+    const ineligible: BudgetSeriesPoint[] = [
+      { ...reportedTo, appliedPopulation: null },
+      { ...reportedTo, appliedPopulation: { ...population, provisionalCount: 1 } },
+      { ...reportedTo, appliedPopulation: { ...population, carriedCount: 1 } },
+      { ...reportedTo, appliedPopulation: { ...population, calculation: 'TERRITORY_SUM' } },
+      { ...reportedTo, appliedPopulation: { ...population, sourceYearMin: 2023 } },
+      reported(2024, '1.005', '1100'),
+      reported(2024, '16400', '0'),
+    ];
+    for (const p of ineligible) expect(split([reportedFrom, p])).toStrictEqual(strictOnly);
+  });
+
+  it('does not change a result with aligned source months', () => {
+    expect(
+      split([
+        { ...from, monthlyReconciled: true },
+        { ...to, monthlyReconciled: true },
+      ])
+    ).toStrictEqual(split([from, to]));
+  });
+});
+
 const base = { cui: '8300144', yearFrom: 2023, yearTo: 2024 };
 const ask = { ...base, explainPopulationChange: true };
 function setup(mode = 'ok') {
@@ -116,6 +196,10 @@ function setup(mode = 'ok') {
   const db = makeCapturingDb(reads, {
     onBeginTransaction: (settings) => transactions.push(settings.isolationLevel),
     respond: (sql) => {
+      if (sql.includes('with observed_headers')) {
+        if (mode === 'failed') throw new Error('test database detail');
+        return [{ reconciled: mode === 'checked' }];
+      }
       if (sql.includes('select named.cui')) return mode === 'withheld' ? [] : [{ cui: base.cui }];
       if (sql.includes('with summaries as materialized'))
         return [from, to].map((p) => ({
@@ -124,7 +208,9 @@ function setup(mode = 'ok') {
           evidence:
             mode === 'unknown'
               ? { status: 'unknown', reason: 'creditor_scope_mismatch' }
-              : p.annualEvidence,
+              : ['no-periods', 'checked', 'provisional', 'failed'].includes(mode)
+                ? unmatched
+                : p.annualEvidence,
           period: null,
         }));
       if (sql.includes('"core"."public_entities" as "e"'))
@@ -137,7 +223,7 @@ function setup(mode = 'ok') {
           calculation: 'SOURCE',
           source_year_min: p.period.year,
           source_year_max: p.period.year,
-          provisional_count: 0,
+          provisional_count: mode === 'provisional' ? 1 : 0,
           carried_count: mode === 'inconsistent' ? 1 : 0,
           constituent_count: 1,
           source_locator: { hidden: 'opaque-marker' },
@@ -160,6 +246,44 @@ function setup(mode = 'ok') {
   return { reads, transactions, tool };
 }
 describe('optional population evidence', () => {
+  it('keeps the old response when no monthly proof is supplied', async () => {
+    const { tool } = setup('no-periods');
+    const answer = await tool.handler(ask);
+    expect(answer.meta?.['populationChange']).toStrictEqual(strictOnly);
+    expect(answer.summary).not.toContain('Conditional arithmetic');
+    expect(JSON.stringify(answer)).not.toContain('monthlyReconciled');
+  });
+  it('keeps a failed evidence read distinct from no match and never retries', async () => {
+    const { tool, reads } = setup('failed');
+    const answer = await tool.handler(ask);
+    expect(answer.ok).toBe(false);
+    expect(JSON.stringify(answer)).not.toContain('test database detail');
+    expect(reads.filter((r) => r.sql.includes('observed_headers'))).toHaveLength(1);
+    expect((await tool.handler(base)).ok).toBe(true);
+    expect(reads.filter((r) => r.sql.includes('observed_headers'))).toHaveLength(1);
+  });
+  it('only reads the cross-check on request and keeps internal flags out of both representations', async () => {
+    const { tool, transactions, reads } = setup('checked');
+    const before = await tool.handler(base);
+    expect(reads.some((r) => r.sql.includes('observed_headers'))).toBe(false);
+    reads.splice(0);
+    const answer = await tool.handler(ask);
+    expect(answer.meta?.['populationChange']).toMatchObject({
+      ...strictOnly,
+      reportedArithmetic: { populationTermRon: '-225.00', perInhabitantTermRon: '225.00' },
+    });
+    expect(reads.filter((r) => r.sql.includes('with observed_headers'))).toHaveLength(1);
+    expect(transactions).toEqual(['repeatable read']);
+    expect(answer.items).toMatchObject(before.items!);
+    expect(answer.link).toBe(before.link);
+    expect(JSON.stringify(answer)).not.toContain('monthlyReconciled');
+    expect(answer.summary).toContain('reported totals only');
+    for (const mode of ['unknown', 'provisional', 'no-anchor', 'inconsistent', 'withheld', 'ok']) {
+      const check = setup(mode);
+      await check.tool.handler(ask);
+      expect(check.reads.some((r) => r.sql.includes('observed_headers'))).toBe(false);
+    }
+  });
   it('queries the public denominator once and keeps ordinary annual points and URLs', async () => {
     const { reads, transactions, tool } = setup();
     const usual = await tool.handler(base);
