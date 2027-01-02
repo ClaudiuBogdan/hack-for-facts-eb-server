@@ -22,6 +22,7 @@ import {
 import { makeLegalRoutes } from '@/modules/legal/shell/rest/routes.js';
 
 import { makeCapturingDb } from '../../fixtures/capturing-db.js';
+import { renderRows } from '../../fixtures/legal/stored-rows.js';
 
 const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), '../../fixtures/legal/v2');
 // eslint-disable-next-line no-restricted-syntax -- committed repo fixture, trusted source
@@ -74,7 +75,7 @@ const served = (over: Record<string, unknown> = {}): Record<string, unknown> => 
 
 const appOver = async (body: Record<string, unknown>): Promise<FastifyInstance> => {
   const db = makeCapturingDb([], {
-    respond: (sql) => (sql.includes('with pick as') ? [body] : []),
+    respond: (sql) => (sql.includes('with pick as') ? renderRows(body) : []),
   });
   const app = fastifyLib({ logger: false });
   await app.register(

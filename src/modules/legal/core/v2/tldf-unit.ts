@@ -31,7 +31,8 @@
  * manifest (which needs every chunk for its index and marks), or one chunk.
  */
 
-import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { Type, type TSchema } from '@sinclair/typebox';
+import { TypeCompiler } from '@sinclair/typebox/compiler';
 import { Value } from '@sinclair/typebox/value';
 import { err, fromThrowable, ok, type Result } from 'neverthrow';
 
@@ -51,6 +52,8 @@ import {
   type TldfShape,
   type TldfSpan,
 } from '../tldf/types.js';
+
+import type { InPieces } from '@/modules/shared/index.js';
 
 /** What the response's meta names as the source of a v2 render. */
 export const V2_RENDER_SOURCE = 'legal_v2:tldf-unit/1';
@@ -136,10 +139,16 @@ const StoredMark = Type.Object({
   link_ordinal: Type.Optional(Type.Integer({ minimum: 0 })),
 });
 
-const StoredChunkBody = Type.Object({
+export const StoredChunkBody = Type.Object({
   blocks: Type.Array(StoredBlock),
   marks: Type.Array(StoredMark),
 });
+/**
+ * Compiled once, when the API starts; an API that cannot compile it does not start. It guards the
+ * shape of the fields above. An unknown field passes it, and is dropped by the builders below.
+ */
+export const storedChunkContract = TypeCompiler.Compile(StoredChunkBody);
+
 const StoredHead = Type.Object({
   format: Type.Literal('tldf-unit'),
   format_version: Type.Literal('1'),
@@ -487,7 +496,7 @@ interface ParsedChunk {
 const parseStoredChunk = (text: string, seq: string) => {
   const parsed = parseJson(text);
   if (parsed.isErr()) return err(`chunk ${seq} is not JSON`);
-  if (!Value.Check(StoredChunkBody, parsed.value)) {
+  if (!storedChunkContract.Check(parsed.value)) {
     return err(`chunk ${seq} breaks the tldf-unit contract`);
   }
   return ok(
@@ -543,7 +552,9 @@ const parseChunk = (
   let head: StoredHeadT | null = null;
   if (chunk.chunkSeq === 0) {
     if (!Value.Check(StoredHead, parsed.value)) return err('chunk 0 carries no tldf-unit/1 head');
-    head = parsed.value as unknown as Static<typeof StoredHead> & StoredHeadT;
+    // Only these two: the value read is the whole chunk.
+    const stored = parsed.value as unknown as StoredHeadT;
+    head = { contains_non_bmp: stored.contains_non_bmp, shape: stored.shape };
   }
   return ok({
     head,
@@ -579,12 +590,15 @@ export interface V2RenderComponent extends V2UnitRenderInput {
   readonly componentOrdinal: number;
 }
 
-/** Translate the public chunk index into its component and local chunk. */
-export const convertFormChunk = (
+/**
+ * Translate the public chunk index into its component and local chunk. The envelope and the manifest
+ * read every stored chunk of the form, one in each piece.
+ */
+export function* formChunkInPieces(
   head: V2RenderHeadInput,
   units: readonly V2RenderComponent[],
   wanted: number
-): Result<V2PhysicalPayload, string> => {
+): InPieces<Result<V2PhysicalPayload, string>> {
   const ordered = units.map((u) => ({
     ...u,
     chunks: [...u.chunks].sort((a, b) => a.chunkSeq - b.chunkSeq),
@@ -677,18 +691,33 @@ export const convertFormChunk = (
   }
 
   // Envelope or manifest: every stored chunk, with marks.
-  const groups: TldfBlock[][] = [];
+  const groups: (Omit<TldfChunkIndexEntry, 'chunk_index'> | null)[] = [];
   const marks: TldfMark[] = [];
+  const counts = { emitted: 0, separators: 0 };
+  let envelopeBlocks: TldfBlock[] = [];
   let storedHead: StoredHeadT | null = null;
   let nonBmp = false;
-  for (const part of chunks) {
+  for (const [i, part] of chunks.entries()) {
+    if (i > 0) yield;
     const parsed = readChunk(part, true);
     if (parsed.isErr()) return err(parsed.error);
     if (part.chunk.chunkSeq === 0) storedHead = parsed.value.head;
     nonBmp ||=
       parsed.value.head?.contains_non_bmp === true ||
       (part.placement.unit.renderState === 'text_only' && NON_BMP_RE.test(part.chunk.body ?? ''));
-    groups.push(parsed.value.blocks);
+    // A manifest names its blocks and does not hold them: none is kept past its piece.
+    const blocks = parsed.value.blocks;
+    if (n === 1) envelopeBlocks = blocks;
+    const first = blocks[0];
+    const last = blocks[blocks.length - 1];
+    groups.push(
+      first === undefined || last === undefined
+        ? null
+        : { block_id: first.id, block_count: blocks.length, span: [first.span[0], last.span[1]] }
+    );
+    const chars = runChars(blocks);
+    counts.emitted += chars.emitted;
+    counts.separators += chars.separators;
     for (const mark of parsed.value.marks) marks.push(mark);
   }
   // Local mark ordinals restart in each component. TLDF's public ordinal is
@@ -696,8 +725,6 @@ export const convertFormChunk = (
   if (units.length === 1) marks.sort((a, b) => a.ordinal - b.ordinal);
   else
     marks.sort((a, b) => (a.span[0] === b.span[0] ? a.ordinal - b.ordinal : a.span[0] - b.span[0]));
-  const allBlocks = groups.flat();
-  const counts = runChars(allBlocks);
   const shape: TldfShape =
     storedHead === null ? 'paragraph_stream' : (storedHead.shape as TldfShape);
   const envelopeHead = {
@@ -720,23 +747,26 @@ export const convertFormChunk = (
     // Renumbered in document order: a dropped mark leaves no gap in the ordinals.
     marks: marks.map((m, ordinal) => ({ ...m, ordinal })),
   };
-  if (n === 1) return ok({ kind: 'envelope', tldf: { ...envelopeHead, blocks: allBlocks } });
+  if (n === 1) return ok({ kind: 'envelope', tldf: { ...envelopeHead, blocks: envelopeBlocks } });
 
   const index: TldfChunkIndexEntry[] = [];
-  for (const [i, blocks] of groups.entries()) {
-    const first = blocks[0];
-    const last = blocks[blocks.length - 1];
-    if (first === undefined || last === undefined) {
-      return err('a stored chunk of a multi-chunk unit holds no blocks');
-    }
-    index.push({
-      chunk_index: i + 1,
-      block_id: first.id,
-      block_count: blocks.length,
-      span: [first.span[0], last.span[1]],
-    });
+  for (const [i, group] of groups.entries()) {
+    if (group === null) return err('a stored chunk of a multi-chunk unit holds no blocks');
+    index.push({ chunk_index: i + 1, ...group });
   }
   return ok({ kind: 'manifest', tldf: { ...envelopeHead, physical: 'manifest', chunks: index } });
+}
+
+/** The same in one go. */
+export const convertFormChunk = (
+  head: V2RenderHeadInput,
+  units: readonly V2RenderComponent[],
+  wanted: number
+): Result<V2PhysicalPayload, string> => {
+  const work = formChunkInPieces(head, units, wanted);
+  let step = work.next();
+  while (step.done !== true) step = work.next();
+  return step.value;
 };
 
 export const convertUnitChunk = (

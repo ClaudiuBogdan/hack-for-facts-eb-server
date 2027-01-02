@@ -11,11 +11,13 @@ import { err, ok, type Result } from 'neverthrow';
 import {
   type ApiError,
   type CursorPage,
+  type InPieces,
   type ProdDatabase,
   buildNextCursor,
   databaseError,
   decodeCursor,
   filterHash,
+  inPieces,
 } from '@/modules/shared/index.js';
 
 import { FORM_READABLE_SQL, documentFormPickSql } from './v2-reads.js';
@@ -51,7 +53,11 @@ interface OutlineRow extends OutlineGateRow {
     char_start: number;
     char_end: number;
   }[];
-  bodies: string[];
+}
+/** The statement's rows: each unit, then the bodies of its stored chunks in their order. */
+interface OutlineRead {
+  unit: OutlineRow | null;
+  body: string | null;
 }
 
 interface OutlineGateRow {
@@ -127,6 +133,38 @@ const cacheKey = (rows: readonly OutlineGateRow[]): string =>
     ])
   );
 
+/** The units with the blocks of their stored chunks, one chunk in each piece. */
+function* unitsOf(rows: readonly OutlineRead[]): InPieces<V2OutlineUnit[]> {
+  const units: (V2OutlineUnit & { readonly blocks: V2BlockRef[] })[] = [];
+  let read = 0;
+  for (const { unit, body } of rows) {
+    if (unit !== null) {
+      units.push({
+        componentOrdinal: unit.ordinal,
+        textLength: unit.text_length,
+        provisions: unit.provisions.map((p) => ({
+          provisionSeq: p.provision_seq,
+          kind: p.kind,
+          citationPath: p.citation_path,
+          address: p.address,
+          addressState: p.address_state,
+          labelRaw: p.label_raw,
+          sourceElementId: p.source_element_id,
+          charStart: p.char_start,
+          charEnd: p.char_end,
+        })),
+        blocks: [],
+      });
+    } else if (body !== null) {
+      if (read > 0) yield;
+      read += 1;
+      const blocks = units[units.length - 1]?.blocks;
+      for (const block of flattenBlocks(storedOutlineBlocks(body))) blocks?.push(block);
+    }
+  }
+  return units;
+}
+
 /** Outlines kept per process, keyed by form, composition and withheld provisions. */
 const OUTLINE_CACHE_SIZE = 64;
 
@@ -157,8 +195,9 @@ export const makeV2OutlineReader = (db: Db, mode?: 'single-unit-anchors'): V2Out
       const cached = cache.get(cacheKey(gate.rows));
       if (cached !== undefined) return ok(cached);
 
-      const result = await sql<OutlineRow>`
-        select ${OUTLINE_KEY_SQL},
+      const result = await sql<OutlineRead>`
+        with units as materialized (
+        select ${OUTLINE_KEY_SQL}, u.render_state,
                coalesce((select max(ur.char_end) from legal_v2.unit_render ur
                           where ur.unit_id = u.unit_id and ur.privacy_class = 'public'), 0) as text_length,
                coalesce((select json_agg(json_build_object(
@@ -169,33 +208,22 @@ export const makeV2OutlineReader = (db: Db, mode?: 'single-unit-anchors'): V2Out
                           'char_start', p.char_start, 'char_end', p.char_end))
                           from legal_v2.unit_provisions p
                          where p.unit_id = u.unit_id and p.privacy_class = 'public'), '[]'::json)
-                 as provisions,
-               case when u.render_state = 'structured' then
-                 coalesce((select json_agg(ur.body order by ur.chunk_seq)
-                             from legal_v2.unit_render ur
-                            where ur.unit_id = u.unit_id and ur.privacy_class = 'public'), '[]'::json)
-               else '[]'::json end as bodies
-          ${OUTLINE_COMPONENTS_SQL} ${scope}
+                 as provisions
+          ${OUTLINE_COMPONENTS_SQL} ${scope})
+        select to_json(units) as unit, units.ordinal::int as ordinal, null::int as chunk_seq, null::text as body
+          from units
+        union all
+        select null, units.ordinal::int, ur.chunk_seq::int, ur.body
+          from units
+          join legal_v2.unit_render ur on ur.unit_id = units.unit_id::bigint and ur.privacy_class = 'public'
+         where units.render_state = 'structured'
+         order by ordinal, chunk_seq nulls first
       `.execute(db);
-      const first = result.rows[0];
+      const rows = result.rows.flatMap((r) => (r.unit === null ? [] : [r.unit]));
+      const first = rows[0];
       if (first === undefined) return ok(null);
       const id = formDocumentId(first.form_id);
-      const units: V2OutlineUnit[] = result.rows.map((r) => ({
-        componentOrdinal: r.ordinal,
-        textLength: r.text_length,
-        provisions: r.provisions.map((p) => ({
-          provisionSeq: p.provision_seq,
-          kind: p.kind,
-          citationPath: p.citation_path,
-          address: p.address,
-          addressState: p.address_state,
-          labelRaw: p.label_raw,
-          sourceElementId: p.source_element_id,
-          charStart: p.char_start,
-          charEnd: p.char_end,
-        })),
-        blocks: r.bodies.flatMap((body) => flattenBlocks(storedOutlineBlocks(body))),
-      }));
+      const units = await inPieces(unitsOf(result.rows));
       const keyed = composeV2OutlineKeyed(id, units);
       // Preserve the ordinary outline and search paths. Only citations need
       // proof that the block id, kind and span identify the same provision.
@@ -213,9 +241,9 @@ export const makeV2OutlineReader = (db: Db, mode?: 'single-unit-anchors'): V2Out
         paths,
         compositionDigest: first.composition_digest,
         actId: first.act_id,
-        unitIds: new Map(result.rows.map((r) => [r.ordinal, r.unit_id])),
+        unitIds: new Map(rows.map((r) => [r.ordinal, r.unit_id])),
       };
-      remember(cacheKey(result.rows), value);
+      remember(cacheKey(rows), value);
       return ok(value);
     } catch (error) {
       return err(databaseError('legal_v2 outline failed', error));

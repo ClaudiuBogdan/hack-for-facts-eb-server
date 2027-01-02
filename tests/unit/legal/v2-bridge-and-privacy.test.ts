@@ -31,6 +31,7 @@ import {
 import { makeSeveralActs } from '@/modules/legal/shell/repo/v2/several-acts.js';
 
 import { makeCapturingDb, type CapturedQuery } from '../../fixtures/capturing-db.js';
+import { renderRows } from '../../fixtures/legal/stored-rows.js';
 
 import type { LegalActsRepo } from '@/modules/legal/core/ports.js';
 import type { LegalAct } from '@/modules/legal/core/types.js';
@@ -580,7 +581,9 @@ describe('privacy: every legal_v2 read filters public rows', () => {
   });
   const sourceOver = (row: Record<string, unknown>) =>
     makeLegalRenderSourceV2(
-      makeCapturingDb([], { respond: (sql) => (sql.includes('with pick as') ? [row] : []) })
+      makeCapturingDb([], {
+        respond: (sql) => (sql.includes('with pick as') ? renderRows(row) : []),
+      })
     );
 
   it('returns the restriction verdict before inspecting any component', async () => {

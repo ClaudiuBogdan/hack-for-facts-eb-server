@@ -154,6 +154,10 @@ export const composeV2OutlineKeyed = (
 ): KeyedEntry[] => {
   const keyed: KeyedEntry[] = [];
   for (const { unit, namespace, offset } of placeComponents(units, (u) => u.textLength)) {
+    // Only the span of a provision is looked up; most blocks are table cells.
+    const spans = new Set(
+      unit.provisions.map((p) => `${String(p.charStart)}:${String(p.charEnd)}`)
+    );
     const bySpan = new Map<string, V2BlockRef[]>();
     // Distinct components have separate DOM namespaces. A repeated id in
     // this component (even on a title without a provision) is ambiguous.
@@ -161,6 +165,7 @@ export const composeV2OutlineKeyed = (
     for (const block of unit.blocks) {
       uniqueIds.set(block.id, !uniqueIds.has(block.id));
       const key = `${String(block.span[0])}:${String(block.span[1])}`;
+      if (!spans.has(key)) continue;
       const list = bySpan.get(key);
       if (list === undefined) bySpan.set(key, [block]);
       else list.push(block);

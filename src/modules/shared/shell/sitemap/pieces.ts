@@ -1,7 +1,5 @@
 /**
- * Shared Kernel — runs the sitemap lists' long work in pieces (`InPieces`): between two of them the
- * thread is free, so a pod goes on answering while it builds a list, and no transaction of another
- * request waits for it.
+ * Shared Kernel — runs work in pieces (`InPieces`), one in each turn of the event loop.
  */
 
 import { setImmediate as nextTurn } from 'node:timers/promises';
