@@ -83,7 +83,10 @@ export const makeEurostatReader = (deps: {
       if (ticket.isErr())
         return err(busyRetryLater('Eurostat reads are busy; retry shortly.', RETRY_SECONDS));
       try {
-        const value = await deps.repository.run(operation, decoded.value);
+        // The place stands for a connection: a wait for the loader's answer must not hold up reads.
+        const value = await deps.repository.run(operation, decoded.value, () => {
+          ticket.value.release();
+        });
         const text = JSON.stringify(value);
         if (Buffer.byteLength(text) > maxBytes)
           return err(

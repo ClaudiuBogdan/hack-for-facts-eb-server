@@ -11,7 +11,8 @@ import { EurostatError, resolveRelease, type Release, type Trx } from './queries
 import { compare, series } from './queries/series.js';
 
 import type { DemandSignal } from './demand.js';
-import type { ExplorerSeries, Input, Operation, Responses } from '../core/types.js';
+import type { RefreshHint } from './queries/cache.js';
+import type { Admission, ExplorerSeries, Input, Operation, Responses } from '../core/types.js';
 import type { ProdDatabase } from '@/modules/shared/index.js';
 
 export { EurostatError } from './queries/release.js';
@@ -21,8 +22,21 @@ const STATEMENT_TIMEOUT_MS = 5_000;
 const MEMO_SIZE = 16 * 1024 * 1024;
 
 export interface EurostatRepository {
-  run<O extends Operation>(operation: O, input: Input): Promise<Responses[O]>;
+  /** `afterRead` releases the read slot early when a cold read must wait for the inbox. */
+  run<O extends Operation>(
+    operation: O,
+    input: Input,
+    afterRead?: () => void
+  ): Promise<Responses[O]>;
 }
+
+/** Each says only what is known. A declined attempt can follow an accepted one. */
+const ADMISSION_MESSAGE: Readonly<Record<Admission, string>> = {
+  accepted: 'The request was accepted. Check again shortly.',
+  declined:
+    'No new request was added. An earlier request may still be active. Check again shortly.',
+  unknown: 'We could not confirm the request. Check again shortly.',
+};
 
 type Reads = {
   readonly [O in Operation]: (
@@ -64,8 +78,8 @@ export const createEurostatRepository = (
 ): EurostatRepository => {
   const memo = makeMemo(MEMO_SIZE);
   return {
-    run: async (operation, input) => {
-      let requested: string | undefined;
+    run: async (operation, input, afterRead) => {
+      let hint: RefreshHint | undefined;
       const result = await db
         .transaction()
         .setIsolationLevel('repeatable read')
@@ -80,16 +94,23 @@ export const createEurostatRepository = (
             trx,
             {
               ...release,
-              requestRefresh: (hint) => {
-                requested = hint.code;
+              requestRefresh: (asked) => {
+                hint = asked;
               },
             },
             input,
             memo
           );
         });
-      if (requested !== undefined) void signal(requested);
-      return result;
+      if (hint === undefined) return result;
+      if (hint.reason === 'stale') {
+        void signal(hint.code);
+        return result;
+      }
+      // Return the serving connection's slot before waiting for a separate queue connection.
+      afterRead?.();
+      const admission = await signal(hint.code);
+      return { ...result, admission, message: ADMISSION_MESSAGE[admission] };
     },
   };
 };

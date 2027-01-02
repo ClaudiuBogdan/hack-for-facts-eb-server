@@ -207,10 +207,26 @@ labels and retain the original English title for attribution.
 
 ## Demand cache on shared dev
 
-Search reads the catalogue without fetching observations. An eligible dataset
-read without a stored version returns `available=false` and `cacheStatus=pending`.
-On a stale hit the same read returns the saved figures immediately. After the
-read transaction, the API can send the public code through one of two channels.
+Search only reads the catalogue. When values are missing, `cacheStatus=pending`
+means that readers can check again. Only `admission=accepted` confirms that the
+inbox recorded a request or already had active work for the code. The optional
+`admission` field has the same meaning in REST and MCP.
+
+| Admission | What the reader knows |
+| --- | --- |
+| `accepted` | Check again shortly for verified values. Extraction may still fail. |
+| `declined` | The inbox refused this attempt or the API throttled it. Previous work may still finish. |
+| `unknown` | Confirmation was unavailable. The request may still commit. Retry the same code after a delay. |
+| Absent | No receipt is available. Older servers and reads without a new submission omit it. |
+
+An eligible cold read waits up to 500 ms after the read transaction ends.
+Concurrent callers for one code share the attempt. The 15-second cooldown
+limits submissions and says nothing about earlier results. Stale reads return
+saved figures immediately and can trigger a background check. An explicit
+`snapshot` never requests work, even when it is the current version and due
+for a check. A current catalogue ID alone still permits a request.
+
+The API sends only the public code through one of two channels.
 
 - With no queue URL it uses PostgreSQL `eurostat_demand` notifications. A later
   request must retry if the listener was offline.

@@ -89,9 +89,15 @@ export interface SearchResponse {
   readonly next: number | null;
 }
 
-/** The release has the catalogue entry but not the values. It does not mean Eurostat has none. */
 export type CacheStatus = 'pending' | 'held' | 'failed' | 'fresh' | 'stale' | 'pinned';
+
+/** The inbox confirmed new or active work, declined this attempt, or gave no reliable answer. */
+export type Admission = 'accepted' | 'declined' | 'unknown';
+
+/** The release has the catalogue entry but not the values. It does not mean Eurostat has none. */
 export interface NotLoadedResponse {
+  /** Present only when this cold read requested work. */
+  readonly admission?: Admission;
   readonly cacheStatus?: CacheStatus;
   readonly publication: string;
   readonly code: string;

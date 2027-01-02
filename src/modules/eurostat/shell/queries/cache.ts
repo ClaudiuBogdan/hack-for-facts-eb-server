@@ -22,7 +22,7 @@ export interface CacheRequest {
   readonly publication: string;
   /** In upper case, as the catalogue stores it. */
   readonly code: string;
-  /** One exact snapshot. Absent: the latest. Never replaced by another one. */
+  /** One exact snapshot, never replaced by another one or refreshed. Absent: the latest. */
   readonly snapshot: string | undefined;
   /** The columns of `Row`, read from `p`. */
   readonly columns: RawBuilder<unknown>;
@@ -111,7 +111,11 @@ export const readCached = async <Row>(
   if (state === undefined) return NOTHING;
 
   const { publication, code, columns } = request;
-  const refresh = state.reason === null ? undefined : { publication, code, reason: state.reason };
+  // A caller that names a snapshot wants that one, also when it is the latest and its check is old.
+  const refresh =
+    state.reason === null || request.snapshot !== undefined
+      ? undefined
+      : { publication, code, reason: state.reason };
   const snapshot = request.snapshot ?? state.snapshot;
   if (snapshot === null) {
     if (refresh === undefined && state.status === null) return NOTHING;

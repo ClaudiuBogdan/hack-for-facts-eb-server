@@ -271,9 +271,10 @@ export const loadDataset = async (
         ...common,
         available: false,
         reason: 'not_loaded',
+        // Nothing is requested before the transaction ends, so this claims no request.
         message:
           cached?.status === 'pending'
-            ? 'Data requested. Retry this dataset shortly.'
+            ? 'The values are not loaded yet. Retry this dataset shortly.'
             : cached?.status === 'failed'
               ? 'The last retrieval failed. Try again later.'
               : 'This release lists the dataset but does not hold its values. Read them at sourceUrl.',

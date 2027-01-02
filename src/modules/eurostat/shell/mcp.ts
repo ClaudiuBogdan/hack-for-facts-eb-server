@@ -107,7 +107,7 @@ export const makeEurostatMcpTools = (
       const note =
         'available' in value && !value.available
           ? value.cacheStatus === 'pending'
-            ? 'Values requested. Retry with the same publication shortly.'
+            ? `${value.message} Keep the same publication.`
             : value.message
           : '';
       return {
@@ -139,7 +139,7 @@ export const makeEurostatMcpTools = (
     tool('describe', 'Structure and source of one Eurostat dataset in one published release.', {
       name: 'describe_eurostat_dataset',
       title: 'Describe a Eurostat dataset',
-      description: `${LINKS} One Eurostat dataset: its axes, periods, series and missing-value counts, source link and whether its values are available here. Read it before asking for series. If cacheStatus=pending retry briefly. For held or failed data, explain the status and link sourceUrl. If the answer has a snapshot, send it in every later call about the dataset.`,
+      description: `${LINKS} One Eurostat dataset: its axes, periods, series and missing-value counts, source link and whether its values are available here. Read it before asking for series. For pending values, retry briefly. Only admission=accepted confirms queued or active work. A declined attempt can follow an earlier request. Missing or unknown admission gives no confirmation. For held or failed data, explain the status and link sourceUrl. If the answer has a snapshot, send it in every later call about the dataset.`,
       inputShape: { code, publication, snapshot },
     }),
     tool('members', 'Member codes of one axis. next is null on the last page.', {
