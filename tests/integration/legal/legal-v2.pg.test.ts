@@ -3662,6 +3662,106 @@ run('legal_v2 on real DDL', () => {
       });
       expect(JSON.stringify(large)).not.toContain(paragraph);
       expect(await position()).toEqual(justAnchor);
+      // The public page, form and act have distinct identifiers. A capture
+      // can still serve the reader after its Portal page has changed.
+      expect(large.meta).not.toHaveProperty('edition');
+      const sourceUrl = 'https://legislatie.just.ro/Public/DetaliiDocumentAfis/900000071';
+      const bind = async () => {
+        await q(`update legal_v2.forms set caveat=null, portal_label_date='2025-12-30'
+          where form_id=9711`);
+        for (const [table, key] of [
+          ['form_sources', 'binding_id'],
+          ['text_units', 'unit_id'],
+        ] as const) {
+          await q(
+            `update legal_v2.${table} set route='afis', page_id='900000071', requested_url=$1,
+              final_url=null, body_sha256=repeat('b',64) where ${key}=9711`,
+            [sourceUrl]
+          );
+        }
+        await q(`update legal_v2.form_sources set act_id=7, is_latest=true, privacy_class='public'
+          where binding_id=9711`);
+      };
+      await bind();
+      const edition = {
+        documentId: 'f9711',
+        versionKind: 'consolidare',
+        versionDate: '2026-01-01',
+        portalLabelDate: '2025-12-30',
+        caveat: 'unofficial_consolidation',
+        sourceUrl,
+      };
+      const located = await readParagraph();
+      expect(located).toMatchObject({
+        items: justAnchor.items,
+        link: justAnchor.link,
+        meta: { edition, textStatus: 'unavailable', locatorStatus: 'paragraph' },
+      });
+      expect(located.meta).toHaveProperty('edition', edition);
+      expect(located.summary).toContain('Unofficial consolidation');
+      expect(located.summary).toContain('dates conflict');
+      expect(located.items?.[0]).not.toHaveProperty('text');
+      expect(JSON.stringify(located)).not.toContain(paragraph);
+      expect(await position()).toEqual(justAnchor);
+      expect(await read()).toEqual(withheld);
+      expect((await byNumber()).meta).toEqual(located.meta);
+      expect((await readParagraph('2')).meta).not.toHaveProperty('edition');
+      for (const [kind, label] of [
+        ['consolidation', '2026-01-01'],
+        ['republication', '2025-12-30'],
+        ['original', null],
+      ] as const) {
+        await q('update legal_v2.forms set form_kind=$1,portal_label_date=$2 where form_id=9711', [
+          kind,
+          label,
+        ]);
+        const other = await readParagraph();
+        expect(other.meta).toHaveProperty('edition.sourceUrl', sourceUrl);
+        expect(other.meta).toHaveProperty('edition.portalLabelDate', label);
+        expect(other.summary).not.toContain('dates conflict');
+      }
+      await q(
+        "update legal_v2.forms set form_kind='consolidation',portal_label_date='2025-12-30' where form_id=9711"
+      );
+      await q(`update legal_v2.form_sources set final_url=requested_url where binding_id=9711;
+          update legal_v2.text_units set final_url=requested_url where unit_id=9711`);
+      expect(await readParagraph()).toEqual(located);
+      await bind();
+      for (const change of [
+        `update legal_v2.form_sources set body_sha256='' where binding_id=9711;
+         update legal_v2.text_units set body_sha256='' where unit_id=9711`,
+        'update legal_v2.form_sources set act_id=8 where binding_id=9711',
+        'update legal_v2.form_sources set is_latest=false where binding_id=9711',
+        "update legal_v2.form_sources set final_url=requested_url||'2' where binding_id=9711",
+        "update legal_v2.text_units set final_url=requested_url||'2' where unit_id=9711",
+        "update legal_v2.text_units set page_id='9711' where unit_id=9711",
+        "update legal_v2.form_sources set body_sha256=repeat('c',64) where binding_id=9711",
+        "update legal_v2.form_sources set route='detail' where binding_id=9711",
+        "update legal_v2.text_units set requested_url=requested_url||'?v=1' where unit_id=9711",
+        `update legal_v2.text_units set requested_url=replace(requested_url,'.ro/','.ro.invalid/') where unit_id=9711;
+         update legal_v2.form_sources set requested_url=replace(requested_url,'.ro/','.ro.invalid/') where binding_id=9711`,
+      ]) {
+        await q(change);
+        expect(await readParagraph()).toEqual(large);
+        await bind();
+      }
+      for (const page of ['0900000071', '1234567890123456789']) {
+        const url = sourceUrl.replace('900000071', page);
+        await q(
+          'update legal_v2.form_sources set page_id=$1,requested_url=$2 where binding_id=9711',
+          [page, url]
+        );
+        await q('update legal_v2.text_units set page_id=$1,requested_url=$2 where unit_id=9711', [
+          page,
+          url,
+        ]);
+        expect(await readParagraph()).toEqual(large);
+      }
+      await bind();
+      await q("update legal_v2.form_sources set privacy_class='restricted' where binding_id=9711");
+      await noLocation();
+      expect(await readParagraph()).toEqual(denied);
+      await bind();
       // A repeated render id would scroll to the wrong block, even if the
       // provision table and a second block agree on this paragraph's span.
       const duplicate = body.replace('"id":"title"', '"id":"a4_al1"');
@@ -3707,6 +3807,7 @@ run('legal_v2 on real DDL', () => {
         ]);
         const request = { articleNumber: 4, paragraphNumber: 2 };
         const excerpt = await node({ ...request, includeText: true });
+        expect(excerpt.meta).toHaveProperty('edition', edition);
         if (!quoted) {
           expect(excerpt).toMatchObject({
             meta: { textStatus: 'public_paragraph' },

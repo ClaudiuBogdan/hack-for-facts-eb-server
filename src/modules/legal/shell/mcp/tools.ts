@@ -619,8 +619,28 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
           return unavailable('unavailable');
         const target = paragraph ?? entry;
         const link = `${actLink(actId)}?doc=${quoted(documentId)}&nod=${quoted(target.path)}`;
+        const selected = reading.value.edition;
+        const edition =
+          selected?.documentId === documentId && includeText === true
+            ? {
+                documentId,
+                versionKind: selected.versionKind,
+                versionDate: selected.versionDate,
+                portalLabelDate: selected.portalLabelDate,
+                caveat: selected.caveat,
+                sourceUrl: selected.sourceUrl,
+              }
+            : undefined;
+        const caveat = edition?.versionKind === 'consolidare' ? 'Unofficial consolidation. ' : '';
         if (includeText !== true || !('text' in reading.value)) {
           if (paragraph === undefined) return unavailable('unavailable');
+          // A consolidation is ordered by its Portal label date. A republication
+          // can legitimately have different Gazette and Portal dates.
+          const dateConflict =
+            edition?.versionKind === 'consolidare' &&
+            edition.versionDate !== null &&
+            edition.portalLabelDate !== null &&
+            edition.versionDate !== edition.portalLabelDate;
           return {
             ok: true,
             kind: LEGAL_MCP_KINDS.node,
@@ -639,12 +659,21 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
               article: { path, numberKey: entry.numberKey },
               locatorStatus: 'paragraph',
               textStatus: includeText === true ? 'unavailable' : 'not_requested',
+              ...(edition !== undefined && { edition }),
             },
             summary:
-              'The parser assigned this position to the paragraph. It may fall inside quoted amendment text. No verified wording or legal effect is supplied.',
+              caveat +
+              'The parser assigned this position to the paragraph. It may fall inside quoted amendment text. No verified wording or legal effect is supplied.' +
+              (edition === undefined
+                ? ''
+                : ' The Portal link was recorded for this edition. The page may have changed.') +
+              (dateConflict
+                ? ' The Portal label and ordering dates conflict. The consolidation date is uncertain.'
+                : ''),
           };
         }
-        const { edition, text, generationToken } = reading.value;
+        if (edition === undefined) return unavailable('unavailable');
+        const { text, generationToken } = reading.value;
         return {
           ok: true,
           kind: LEGAL_MCP_KINDS.node,
@@ -655,20 +684,13 @@ export const makeLegalMcpTools = (deps: LegalMcpDeps): readonly KernelMcpTool[] 
             textStatus: paragraph === undefined ? 'public_article' : 'public_paragraph',
             ...(paragraph !== undefined && { article: { path, numberKey: entry.numberKey } }),
             actId,
-            edition: {
-              documentId,
-              versionKind: edition.versionKind,
-              versionDate: edition.versionDate,
-              portalLabelDate: edition.portalLabelDate,
-              caveat: edition.caveat,
-              sourceUrl: edition.sourceUrl,
-            },
+            edition,
             generationToken,
             bodyMask: `cnp/${CNP_MASK_VERSION}+tldf-fold/${LEGAL_FOLD_MASK_VERSION}`,
             excerptMask: ACT_TEXT_MASK_VERSION,
           },
           summary:
-            (edition.versionKind === 'consolidare' ? 'Unofficial consolidation. ' : '') +
+            caveat +
             (paragraph === undefined
               ? 'Article as displayed in the selected edition.'
               : 'Only the requested paragraph in this edition. Other provisions may qualify it.') +
