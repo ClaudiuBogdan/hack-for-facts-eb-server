@@ -631,6 +631,7 @@ export { FOLDED_PATTERN_MAX, foldDiacritics, foldedPattern } from './shell/repo/
  */
 export { servableDocumentRowSql } from './shell/repo/document-privacy.js';
 export { makeSitemapGuards } from './shell/sitemap/guards.js';
+export { inPieces } from './shell/sitemap/pieces.js';
 export {
   makeSitemapStore,
   type SitemapGuards,

@@ -6,7 +6,12 @@
 import { sql, type Kysely, type RawBuilder } from 'kysely';
 import { err, ok, type Result } from 'neverthrow';
 
-import { databaseError, type ApiError, type ProdDatabase } from '@/modules/shared/index.js';
+import {
+  databaseError,
+  inPieces,
+  type ApiError,
+  type ProdDatabase,
+} from '@/modules/shared/index.js';
 
 import { documentFormPickSql, formReadableSql } from './v2-reads.js';
 import { COMPONENT_BOUNDARY } from '../../../core/v2/composition.js';
@@ -22,7 +27,7 @@ import {
 import {
   V2_HEAD_SUBSTITUTIONS,
   V2_RENDER_SOURCE,
-  convertFormChunk,
+  formChunkInPieces,
   storedLeadingBlocks,
   v2PhysicalChunkCount,
   type V2RenderComponent,
@@ -383,6 +388,13 @@ interface BodyRow {
   head: HeadRow | null;
   components: BodyComponent[];
 }
+/** The statement's rows: the form once, without bodies, then each body that was asked for. */
+interface ReadRow {
+  form: BodyRow | null;
+  ordinal: number | null;
+  chunk_seq: number | null;
+  body: string | null;
+}
 
 /**
  * Link and asset ordinals belong to the supplying unit. Links go in the envelope or manifest.
@@ -427,7 +439,7 @@ const readBody = async (db: Db, documentId: string, wanted: number): Promise<Bod
   const ref = parseDocumentRef(documentId);
   if (ref.kind === 'invalid') return null;
   const scope = sql`f.form_id = (select form_id from pick where route_status = 'bound')`;
-  const result = await sql<BodyRow>`
+  const result = await sql<ReadRow>`
     with pick as (${documentFormPickSql(ref)}), head as (${renderHeadSql(db, scope, true, wanted)}),
     units as (
       select c.ordinal, u.unit_id, u.render_state, u.fidelity_flags
@@ -437,7 +449,7 @@ const readBody = async (db: Db, documentId: string, wanted: number): Promise<Bod
        where head.status = 'served'
     ),
     chunks as (
-      select u.unit_id, ur.chunk_seq, ur.char_start, ur.char_end,
+      select u.unit_id, u.ordinal, ur.chunk_seq, ur.char_start, ur.char_end,
              case when ${wanted}::int = 0 or
                    row_number() over (order by u.ordinal, ur.chunk_seq) = ${wanted}::int then ur.body end as body
         from units u join legal_v2.unit_render ur on ur.unit_id = u.unit_id and ur.privacy_class = 'public'
@@ -445,18 +457,35 @@ const readBody = async (db: Db, documentId: string, wanted: number): Promise<Bod
       select u.ordinal, u.render_state, u.fidelity_flags,
              (select json_agg(json_build_object(
                        'chunk_seq', ch.chunk_seq, 'char_start', ch.char_start,
-                       'char_end', ch.char_end, 'body', ch.body) order by ch.chunk_seq)
+                       'char_end', ch.char_end) order by ch.chunk_seq)
                 from chunks ch where ch.unit_id = u.unit_id) as chunks,
              case when ${wanted}::int = 0 then coalesce((${UNIT_LINKS_SQL}), '[]')
                   else '[]'::json end as links,
              coalesce((${UNIT_ASSETS_SQL}), '[]') as assets
         from units u
     )
-    select pick.route_status, (select to_json(head) from head) as head,
-           coalesce((select json_agg(parts order by parts.ordinal) from parts), '[]') as components
+    select json_build_object(
+             'route_status', pick.route_status, 'head', (select to_json(head) from head),
+             'components', coalesce((select json_agg(parts order by parts.ordinal) from parts), '[]')) as form,
+           null::int as ordinal, null::int as chunk_seq, null::text as body
       from pick
+    union all
+    select null, ch.ordinal::int, ch.chunk_seq::int, ch.body from chunks ch where ch.body is not null
   `.execute(db);
-  return result.rows[0] ?? null;
+  const form = result.rows.find((row) => row.form !== null)?.form;
+  if (form === undefined || form === null) return null;
+  const keyOf = (ordinal: number | null, seq: number | null) => `${String(ordinal)}:${String(seq)}`;
+  const bodies = new Map(result.rows.map((r) => [keyOf(r.ordinal, r.chunk_seq), r.body]));
+  return {
+    ...form,
+    components: form.components.map((c) => ({
+      ...c,
+      chunks: c.chunks.map((ch) => ({
+        ...ch,
+        body: bodies.get(keyOf(c.ordinal, ch.chunk_seq)) ?? null,
+      })),
+    })),
+  };
 };
 
 const toComponent = (u: BodyComponent): V2RenderComponent => ({
@@ -506,19 +535,21 @@ export const makeLegalRenderSourceV2 = (db: Db): LegalRenderSource => ({
       return err({ reason: 'render_unavailable', documentId: servedId, renderStatus: head.status });
     }
     rememberHash(db, head);
-    const converted = convertFormChunk(
-      {
-        documentId: servedId,
-        runId: Number(head.receipt_id),
-        compilerVersion: info.compilerVersion,
-        textSha256: info.textSha256,
-        bodySha256: head.body_sha256,
-        parseBuildId: head.parse_build_id,
-        contentParserVersion: head.content_parser_version,
-        sourceUrl: head.source_url ?? '',
-      },
-      row.components.map(toComponent),
-      chunkIndex
+    const converted = await inPieces(
+      formChunkInPieces(
+        {
+          documentId: servedId,
+          runId: Number(head.receipt_id),
+          compilerVersion: info.compilerVersion,
+          textSha256: info.textSha256,
+          bodySha256: head.body_sha256,
+          parseBuildId: head.parse_build_id,
+          contentParserVersion: head.content_parser_version,
+          sourceUrl: head.source_url ?? '',
+        },
+        row.components.map(toComponent),
+        chunkIndex
+      )
     );
     if (converted.isErr()) {
       return converted.error === 'not_found'
